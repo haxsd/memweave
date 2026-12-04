@@ -943,6 +943,27 @@ class Service:
             "by_scope_status": by_scope_status,
         }
 
+    def _knowledge_observation(self, injected, *, tracking_state="active", injected_count=None):
+        """Describe what was injected without claiming the model adopted it."""
+        items = list(injected or [])
+        count = len(items) if injected_count is None else injected_count
+        if tracking_state == "not_started":
+            label = "尚未开始注入追踪，采用未观察"
+        elif count == 0:
+            label = "未注入知识，采用未观察"
+        else:
+            label = f"已注入 {count} 条，采用未观察"
+        return {
+            "label": label,
+            "adoption_state": "unobserved",
+            "injected_count": count,
+            "injected": items,
+            "note": (
+                "只能证明这些知识进入了上下文，不能证明模型采用了它们。"
+                "确定性评测 behavioral_reuse 不是线上采用率。"
+            ),
+        }
+
     def knowledge_loop_health(self, project_id=None):
         """Return bounded, read-only evidence about the long-term memory loop.
 
@@ -1086,8 +1107,18 @@ class Service:
                 "truncated": bool(injections.get("truncated")),
             },
             "recent_injections": recent_injections,
+            "observation": (
+                self._knowledge_observation([], tracking_state="not_started", injected_count=0)
+                if not tracking_active else
+                self._knowledge_observation(
+                    recent_injections,
+                    tracking_state="active",
+                    injected_count=injections.get("memory_count", 0),
+                )
+            ),
             "reuse_evidence": {
                 "runtime": "not_observed",
+                "adoption_state": "unobserved",
                 "deterministic_scenario": "behavioral_reuse",
                 "boundary": (
                     "Injection and a deterministic policy replay are observed; "
@@ -1758,6 +1789,23 @@ class Service:
         except DiagnosticError:
             # Runtime telemetry must never block recovery.
             pass
+        injected = []
+        for source in context.get("included_sources") or []:
+            if source.get("type") != "memory":
+                continue
+            title = ""
+            try:
+                title = self._record(source["id"], "memory").get("title", "")
+            except DiagnosticError:
+                pass
+            injected.append({
+                "memory_id": source["id"],
+                "title": title,
+                "reason": source.get("reason"),
+            })
+        prepared["knowledge_observation"] = self._knowledge_observation(
+            injected, tracking_state="active",
+        )
         self._mark_workspace_prepared(prepared)
         return prepared
 
@@ -2458,7 +2506,7 @@ class Service:
             self._project(project_id)
 
     def memory_write(self, title, body, sources, operation_id, scope="project", project_id=None,
-                     kind="fact", status="active", evidence=None,
+                     kind="fact", status="candidate", evidence=None,
                      trigger=None, invariant=None, counterexample=None):
         self._scope(scope, project_id)
         title, body = text(title, "title", 200), text(body, "body", 60000)
@@ -2714,8 +2762,9 @@ class Service:
     def knowledge_index(self, project_id):
         """Return a bounded one-line knowledge map derived from project Markdown records.
 
-        Read-only and rebuildable: nothing is cached or written, and the view is not
-        injected into workspace_prepare/context_get. Service/CLI only, never an MCP tool.
+        Read-only and rebuildable: nothing is cached or written. workspace_prepare
+        injects the active-only index by default; this method remains Service/CLI only
+        and is never an MCP tool.
         """
         project = self._project(project_id)
         return self._knowledge_index_view(project["id"])

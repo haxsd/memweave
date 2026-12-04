@@ -59,6 +59,14 @@ class WebTests(unittest.TestCase):
         self.assertNotIn("当前任务 · 仅本任务", html)
         self.assertIn("用户范围 · 跨项目", html)
         self.assertIn("Markdown 存放在 %USERPROFILE%", html)
+        self.assertIn("先存为候选 · 审查或确认后再进入召回", html)
+        self.assertIn("明确启用 · 用于后续检索与上下文", html)
+        self.assertLess(
+            html.index("先存为候选 · 审查或确认后再进入召回"),
+            html.index("明确启用 · 用于后续检索与上下文"),
+        )
+        self.assertIn("采用情况尚未观察", html)
+        self.assertIn("写入默认是候选", html)
         self.assertIn("全局记忆状态", html)
         self.assertIn("架构已核对", html)
         self.assertIn("当前项目记忆状态", html)
@@ -158,10 +166,43 @@ class WebTests(unittest.TestCase):
             "operation_id": "web-memory",
         })
         self.assertEqual(status, 200)
+        self.assertEqual(body["data"]["status"], "candidate")
         restored = Service(self.home).dispatch("memory_read", {"memory_id": body["data"]["id"]})
         self.assertEqual(restored["data"]["body"], "跨会话读取")
+        self.assertEqual(restored["data"]["status"], "candidate")
         status, _, body = self.request("GET", "/api/status")
-        self.assertEqual(json.loads(body)["data"]["counts"]["memory"], 1)
+        payload = json.loads(body)["data"]
+        self.assertEqual(payload["counts"]["memory"], 1)
+        self.assertEqual(payload["knowledge_loop"]["observation"]["adoption_state"], "unobserved")
+        self.assertIn("采用未观察", payload["knowledge_loop"]["observation"]["label"])
+
+    def test_web_memory_write_enters_recall_only_when_explicitly_enabled(self):
+        self.service.start()
+        self.addCleanup(self.service.close)
+        hidden = self.post("memory_write", {
+            "scope": "user", "title": "默认候选不应召回", "body": "web candidate sentinel",
+            "sources": [{"type": "user", "reference": "本地工作台输入"}],
+            "operation_id": "web-candidate",
+        })
+        self.assertEqual(hidden[0], 200)
+        self.assertEqual(hidden[2]["data"]["status"], "candidate")
+        search = self.post("memory_search", {"query": "web candidate sentinel", "scope": "user"})
+        self.assertEqual(search[0], 200)
+        self.assertEqual(search[2]["data"]["items"], [])
+
+        enabled = self.post("memory_write", {
+            "scope": "user", "title": "明确启用进入召回", "body": "web active sentinel",
+            "sources": [{"type": "user", "reference": "本地工作台输入"}],
+            "status": "active", "operation_id": "web-active",
+        })
+        self.assertEqual(enabled[0], 200)
+        self.assertEqual(enabled[2]["data"]["status"], "active")
+        visible = self.post("memory_search", {"query": "web active sentinel", "scope": "user"})
+        self.assertEqual(visible[0], 200)
+        self.assertEqual(
+            [item["id"] for item in visible[2]["data"]["items"]],
+            [enabled[2]["data"]["id"]],
+        )
 
     def test_status_post_validates_parameters_like_other_service_actions(self):
         status, _, body = self.post("status", {"unexpected": "parameter"})
