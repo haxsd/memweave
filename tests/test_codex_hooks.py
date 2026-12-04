@@ -46,7 +46,7 @@ class CodexHookTests(unittest.TestCase):
     def test_start_context_uses_codex_protocol_and_auto_resumes_unique_task(self):
         self.call("memory_write", project_id=self.project["id"], title="policy",
                   body="PROJECT_POLICY_VISIBLE verify change regression",
-                  sources=[{"type": "user", "reference": "explicit"}], operation_id="knowledge")
+                  sources=[{"type": "user", "reference": "explicit"}], status="active", operation_id="knowledge")
         self.task()
         response = self.hook("SessionStart", source="startup")
         output = response["hookSpecificOutput"]
@@ -103,7 +103,7 @@ class CodexHookTests(unittest.TestCase):
                 "Retrieval cues: resume previous work in another client, where left off"
             ),
             sources=[{"type": "user", "reference": "task continuity"}],
-            operation_id="prompt-recall",
+            status="active", operation_id="prompt-recall",
         )
         prompt = "resume previous work in another client PRIVATE_PROMPT_TOKEN_9f3a"
         first = self.hook("UserPromptSubmit", prompt=prompt, turn_id="turn-2")
@@ -118,13 +118,13 @@ class CodexHookTests(unittest.TestCase):
             "memory_write", project_id=self.project["id"], title="任务接续方法",
             body="切换工具前保存检查点，恢复时读取当前任务和下一步。",
             sources=[{"type": "user", "reference": "explicit"}],
-            operation_id="continuity",
+            status="active", operation_id="continuity",
         )
         self.call(
             "memory_write", project_id=self.project["id"], title="验收候选知识",
             body="候选知识经核对并明确启用后，才进入常规检索与上下文。",
             sources=[{"type": "host", "reference": "validation"}],
-            operation_id="acceptance",
+            status="active", operation_id="acceptance",
         )
         response = self.hook(
             "UserPromptSubmit", prompt="怎样在新窗口知道旧线程做到哪里", turn_id="turn-2"

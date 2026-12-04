@@ -91,7 +91,7 @@ class ServiceTests(unittest.TestCase):
             ("m2", other_id, "project", "认证服务其他项目"),
             ("m3", None, "user", "认证服务用户偏好"),
         ]:
-            self.call("memory_write", operation_id=operation, project_id=project, scope=scope,
+            self.call("memory_write", status="active", operation_id=operation, project_id=project, scope=scope,
                       title=title, body="刷新令牌机制", kind="fact",
                       sources=[{"type": "user", "reference": "明确输入"}])
         hits = self.call("memory_search", project_id=self.project, query="认证", scope="project")["items"]
@@ -116,7 +116,7 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(DiagnosticError) as missing_user:
             self.call(
                 "memory_write", scope="user", title="项目事实", body="不应成为跨项目记忆",
-                sources=[{"type": "host", "reference": "自动观察"}], operation_id="user-host",
+                sources=[{"type": "host", "reference": "自动观察"}], status="active", operation_id="user-host",
             )
         self.assertEqual(missing_user.exception.code, "SCOPE_DENIED")
 
@@ -128,12 +128,12 @@ class ServiceTests(unittest.TestCase):
         self.call(
             "memory_write", project_id=self.project, scope="project", title="项目知识",
             body="项目范围", sources=[{"type": "user", "reference": "输入"}],
-            operation_id="status-project-memory",
+            status="active", operation_id="status-project-memory",
         )
         self.call(
             "memory_write", scope="user", title="用户偏好", body="长期偏好",
             sources=[{"type": "user", "reference": "明确偏好"}],
-            operation_id="status-user-memory",
+            status="active", operation_id="status-user-memory",
         )
         source_file = self.root / "main.py"
         source_file.write_text("print('status')\n", encoding="utf-8")
@@ -167,7 +167,7 @@ class ServiceTests(unittest.TestCase):
         self.call(
             "memory_write", project_id=other_project, scope="project", title="其他项目知识",
             body="不应计入当前项目", sources=[{"type": "user", "reference": "输入"}],
-            operation_id="status-other-memory",
+            status="active", operation_id="status-other-memory",
         )
         self.call(
             "task_open", project_id=self.project, title="排队任务", goal="验证项目队列",
@@ -225,7 +225,7 @@ class ServiceTests(unittest.TestCase):
         retry = self.call("project_register", root=str(self.root), name="示例", operation_id="p")
         self.assertEqual(retry["id"], self.project)
         created = self.call("memory_write", project_id=self.project, scope="project", title="规则",
-                            body="内容", sources=[{"type": "user", "reference": "输入"}], operation_id="write")
+                            body="内容", sources=[{"type": "user", "reference": "输入"}], status="active", operation_id="write")
         memory = self.call("memory_read", memory_id=created["id"])
         with self.assertRaises(DiagnosticError) as caught:
             self.call("memory_update", memory_id=memory["id"], expected_revision=99,
@@ -237,7 +237,7 @@ class ServiceTests(unittest.TestCase):
                          acceptance=["检查"], operation_id="task")
         with self.assertRaises(DiagnosticError) as caught:
             self.call("memory_write", project_id=self.project, scope="task", title="局部",
-                      body="任务专用知识", sources=[{"type": "user", "reference": "输入"}], operation_id="m")
+                      body="任务专用知识", sources=[{"type": "user", "reference": "输入"}], status="active", operation_id="m")
         self.assertEqual(caught.exception.code, "SCOPE_DENIED")
         with self.assertRaises(DiagnosticError) as searched:
             self.call("memory_search", project_id=self.project, scope="task", query="局部")
@@ -318,7 +318,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_invalid_inputs_have_domain_errors(self):
         for action, parameters in [
-            ("memory_write", {"project_id": self.project, "title": "", "body": "x", "operation_id": "x"}),
+            ("memory_write", {"project_id": self.project, "title": "", "body": "x", "status": "active", "operation_id": "x"}),
             ("memory_search", {"project_id": self.project, "scope": "all"}),
             ("task_open", {"project_id": self.project, "title": "x", "goal": "x", "acceptance": "invalid", "operation_id": "x"}),
             ("unknown", {}),
@@ -337,7 +337,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_chinese_single_character_search_and_invalid_forget_version(self):
         memory = self.call("memory_write", project_id=self.project, title="认证约束", body="规则",
-                           sources=[{"type": "user", "reference": "输入"}], operation_id="single")
+                           sources=[{"type": "user", "reference": "输入"}], status="active", operation_id="single")
         self.assertEqual(len(self.call("memory_search", project_id=self.project, query="认")["items"]), 1)
         read = self.call("memory_read", memory_id=memory["id"])
         for revision in (True, 1.0):
@@ -349,10 +349,10 @@ class ServiceTests(unittest.TestCase):
     def test_long_chinese_query_rejects_single_character_overlap(self):
         self.call("memory_write", project_id=self.project, title="任务接续方法",
                   body="切换工具前保存检查点，恢复时读取当前任务和下一步。",
-                  sources=[{"type": "user", "reference": "输入"}], operation_id="continuation")
+                  sources=[{"type": "user", "reference": "输入"}], status="active", operation_id="continuation")
         self.call("memory_write", project_id=self.project, title="验收候选知识",
                   body="候选知识经核对并明确启用后，才进入常规检索与上下文。",
-                  sources=[{"type": "host", "reference": "验收"}], operation_id="acceptance")
+                  sources=[{"type": "host", "reference": "验收"}], status="active", operation_id="acceptance")
         hits = self.call("memory_search", project_id=self.project,
                          query="怎样在新窗口知道旧线程做到哪里")["items"]
         self.assertEqual(hits, [])
@@ -371,7 +371,7 @@ class ServiceTests(unittest.TestCase):
             ),
             sources=[{"type": "file", "reference": "README.md"}],
             kind="procedure",
-            operation_id="natural-cleanup-query",
+            status="active", operation_id="natural-cleanup-query",
         )
         natural = self.call(
             "memory_search",
@@ -400,7 +400,7 @@ class ServiceTests(unittest.TestCase):
                 "Retrieval cues: resume previous work, another client, where left off"
             ),
             sources=[{"type": "user", "reference": "输入"}],
-            operation_id="cued-continuation",
+            status="active", operation_id="cued-continuation",
         )
         hits = self.call("memory_search", project_id=self.project,
                          query="resume previous work in another client")["items"]
@@ -418,9 +418,9 @@ class ServiceTests(unittest.TestCase):
 
     def test_mixed_language_casefold_and_user_context_default_on(self):
         self.call("memory_write", project_id=self.project, title="OAuth 刷新约束", body="Use Refresh Token",
-                  sources=[{"type": "user", "reference": "输入"}], operation_id="mixed")
+                  sources=[{"type": "user", "reference": "输入"}], status="active", operation_id="mixed")
         self.call("memory_write", scope="user", title="个人输出偏好", body="偏好短段落与中文说明",
-                  sources=[{"type": "user", "reference": "明确偏好"}], operation_id="preference")
+                  sources=[{"type": "user", "reference": "明确偏好"}], status="active", operation_id="preference")
         english = self.call("memory_search", project_id=self.project, query="REFRESH TOKEN")["items"]
         self.assertEqual([item["title"] for item in english], ["OAuth 刷新约束"])
         default = self.call("context_get", project_id=self.project)["text"]
@@ -436,7 +436,7 @@ class ServiceTests(unittest.TestCase):
             title="Atlas 部署回滚经验",
             body="部署前必须演练迁移回滚，失败时按已验证步骤恢复。",
             sources=[{"type": "user", "reference": "实际演练"}],
-            operation_id="atlas-rollback",
+            status="active", operation_id="atlas-rollback",
         )
         task = self.call(
             "task_open", project_id=self.project, title="修复 Atlas 部署回滚",
@@ -556,7 +556,7 @@ class ServiceTests(unittest.TestCase):
         memory = self.call(
             "memory_write", project_id=self.project, title="Loop health sentinel knowledge",
             body="Loop health sentinel body is reusable.", sources=[{"type": "host", "reference": "explicit"}],
-            operation_id="loop-health-memory",
+            status="active", operation_id="loop-health-memory",
         )
         prepared = self.call(
             "workspace_prepare", root=str(self.root), intent="resume",
@@ -575,8 +575,19 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(loop["counts"]["active_zero_recall"], 0)
         self.assertEqual(loop["counts"]["active_recall_unobserved"], 0)
         self.assertEqual(loop["reuse_evidence"]["runtime"], "not_observed")
+        self.assertEqual(loop["reuse_evidence"]["adoption_state"], "unobserved")
         self.assertEqual(
             loop["reuse_evidence"]["deterministic_scenario"], "behavioral_reuse"
+        )
+        self.assertEqual(loop["observation"]["adoption_state"], "unobserved")
+        self.assertIn("已注入", loop["observation"]["label"])
+        self.assertIn("采用未观察", loop["observation"]["label"])
+        self.assertTrue(
+            any(item["memory_id"] == memory["id"] for item in loop["observation"]["injected"])
+        )
+        self.assertEqual(prepared["knowledge_observation"]["adoption_state"], "unobserved")
+        self.assertTrue(
+            any(item["memory_id"] == memory["id"] for item in prepared["knowledge_observation"]["injected"])
         )
         self.assertIn(task["id"], prepared["context"]["candidate_sources"])
 
@@ -787,7 +798,7 @@ class ServiceTests(unittest.TestCase):
                 {"type": "file", "reference": "guide.md"},
                 {"type": "user", "reference": "输入"},
             ],
-            operation_id="hash-source-memory",
+            status="active", operation_id="hash-source-memory",
         )
         stored = self.call("memory_read", memory_id=memory["id"])
         file_source = next(item for item in stored["sources"] if item["type"] == "file")
@@ -800,7 +811,7 @@ class ServiceTests(unittest.TestCase):
                 {"type": "file", "reference": "missing.md"},
                 {"type": "user", "reference": "输入"},
             ],
-            operation_id="missing-source-memory",
+            status="active", operation_id="missing-source-memory",
         )
 
         before = {
@@ -818,6 +829,38 @@ class ServiceTests(unittest.TestCase):
         }
         self.assertIn("source_hash_changed", after[memory["id"]])
 
+    def test_memory_write_defaults_to_candidate_and_stays_out_of_recall(self):
+        written = self.call(
+            "memory_write", project_id=self.project, title="Default candidate note",
+            body="default candidate sentinel stays hidden until enablement",
+            sources=[{"type": "host", "reference": "test"}],
+            operation_id="default-candidate",
+        )
+        self.assertEqual(written["status"], "candidate")
+        hidden = self.call(
+            "memory_search", project_id=self.project, query="default candidate sentinel",
+        )
+        self.assertEqual(hidden["items"], [])
+        prepared = self.call(
+            "workspace_prepare", root=str(self.root), intent="inspect",
+            query="default candidate sentinel",
+        )
+        self.assertNotIn(
+            written["id"],
+            {source["id"] for source in prepared["context"]["included_sources"]},
+        )
+        self.assertEqual(prepared["knowledge_observation"]["adoption_state"], "unobserved")
+        self.call(
+            "memory_activate", memory_id=written["id"],
+            expected_revision=written["revision"], expected_etag=written["etag"],
+            operation_id="default-candidate-activate",
+        )
+        self.assertEqual(self.call("memory_read", memory_id=written["id"])["status"], "active")
+        visible = self.call(
+            "memory_search", project_id=self.project, query="default candidate sentinel",
+        )
+        self.assertEqual([item["id"] for item in visible["items"]], [written["id"]])
+
     def test_memory_write_accepts_structured_constraint_fields(self):
         memory = self.call(
             "memory_write", project_id=self.project, title="长连接必须复用令牌",
@@ -826,7 +869,7 @@ class ServiceTests(unittest.TestCase):
             kind="constraint", trigger="接入新的长连接客户端时",
             invariant="必须复用同一 refresh token",
             counterexample="为每个连接单独登录",
-            operation_id="structured-memory",
+            status="active", operation_id="structured-memory",
         )
         stored = self.call("memory_read", memory_id=memory["id"])
         self.assertEqual(stored["trigger"], "接入新的长连接客户端时")
@@ -836,7 +879,7 @@ class ServiceTests(unittest.TestCase):
         plain = self.call(
             "memory_write", project_id=self.project, title="普通知识",
             body="没有结构字段。", sources=[{"type": "user", "reference": "输入"}],
-            operation_id="plain-memory",
+            status="active", operation_id="plain-memory",
         )
         self.assertNotIn("trigger", self.call("memory_read", memory_id=plain["id"]))
 
@@ -937,7 +980,7 @@ class ServiceTests(unittest.TestCase):
             "memory_write", project_id=self.project, title="默认可见的项目经验",
             body="无需当前任务也应能在新会话中发现这条经验。",
             sources=[{"type": "user", "reference": "长期积累"}],
-            operation_id="inspect-active",
+            status="active", operation_id="inspect-active",
         )
         candidate = self.call(
             "memory_write", project_id=self.project, title="尚未审查的候选",
@@ -1044,7 +1087,8 @@ class ServiceTests(unittest.TestCase):
         memory = self.call(
             "memory_write", project_id=self.project, title="ACTIVE_PREPARE_INDEX",
             body="Navigation entry for workspace prepare.",
-            sources=[{"type": "host", "reference": "seed"}], operation_id="index-prepare-memory",
+            sources=[{"type": "host", "reference": "seed"}], status="active",
+            operation_id="index-prepare-memory",
         )
         candidate = self.call(
             "memory_write", project_id=self.project, title="CANDIDATE_PREPARE_INDEX",
@@ -1183,7 +1227,7 @@ class ServiceTests(unittest.TestCase):
         written = self.call(
             "memory_write", project_id=self.project, title="证据知识", body="刷新令牌需记录证据",
             sources=[{"type": "user", "reference": "明确输入"}], evidence=evidence,
-            operation_id="evidence-memory",
+            status="active", operation_id="evidence-memory",
         )
         self.assertEqual(self.call("memory_read", memory_id=written["id"])["evidence"], evidence)
         hits = self.call("memory_search", project_id=self.project, query="证据知识")["items"]
@@ -1280,12 +1324,12 @@ class ServiceTests(unittest.TestCase):
         active = self.call(
             "memory_write", project_id=self.project, title="Token refresh fix",
             body="Refresh must record evidence pointers.", sources=[{"type": "task", "reference": task["id"]}],
-            evidence=self._sample_evidence(), operation_id="consolidation-active",
+            evidence=self._sample_evidence(), status="active", operation_id="consolidation-active",
         )
         duplicate = self.call(
             "memory_write", project_id=self.project, title="token   REFRESH fix",
             body="Duplicate title without evidence.", sources=[{"type": "host", "reference": "bulk"}],
-            operation_id="consolidation-duplicate",
+            status="active", operation_id="consolidation-duplicate",
         )
         candidate = self.call(
             "memory_write", project_id=self.project, title="Candidate note", body="Needs review.",
@@ -1294,7 +1338,8 @@ class ServiceTests(unittest.TestCase):
         )
         retired_active = self.call(
             "memory_write", project_id=self.project, title="Old decision", body="No longer valid.",
-            sources=[{"type": "host", "reference": "bulk"}], operation_id="consolidation-retired-write",
+            sources=[{"type": "host", "reference": "bulk"}], status="active",
+            operation_id="consolidation-retired-write",
         )
         self.call(
             "memory_update", memory_id=retired_active["id"],
@@ -1398,7 +1443,7 @@ class ServiceTests(unittest.TestCase):
             self.call(
                 "memory_write", project_id=self.project, title=f"bulk knowledge {index:02d}",
                 body="bounded knowledge body", sources=[{"type": "host", "reference": "bulk"}],
-                operation_id=f"bulk-memory-{index:02d}",
+                status="active", operation_id=f"bulk-memory-{index:02d}",
             )
         review = self.call("memory_review", task_id=task["id"])
         consolidation = review["consolidation"]
@@ -1431,7 +1476,7 @@ class ServiceTests(unittest.TestCase):
             "memory_write", project_id=self.project, title="Task closeout bundle",
             body="Task closeout detail. " * 220,
             sources=[{"type": "task", "reference": task["id"]}],
-            operation_id="promotion-gate-bundle",
+            status="active", operation_id="promotion-gate-bundle",
         )
         strong = self.call(
             "memory_write", project_id=self.project, title="Stable project invariant",
@@ -1440,7 +1485,7 @@ class ServiceTests(unittest.TestCase):
                 {"type": "file", "reference": "src/memweave/server.py"},
                 {"type": "host", "reference": "focused regression"},
             ],
-            operation_id="promotion-gate-strong",
+            status="active", operation_id="promotion-gate-strong",
         )
         review = self.call("memory_review", task_id=task["id"])
         consolidation = review["consolidation"]
@@ -1474,13 +1519,13 @@ class ServiceTests(unittest.TestCase):
                 "本机生产库已迁移到 schema v12。"
             ),
             sources=[{"type": "task", "reference": task["id"]}],
-            operation_id="shape-lint-task-log",
+            status="active", operation_id="shape-lint-task-log",
         )
         snapshot = self.call(
             "memory_write", project_id=self.project, title="v0.7.6 发布记录",
             body="发布资产：安装包 GitHubRadar-Setup-0.7.6.exe，sha256 9743c434。",
             sources=[{"type": "file", "reference": "README.md"}],
-            operation_id="shape-lint-snapshot",
+            status="active", operation_id="shape-lint-snapshot",
         )
         invariant = self.call(
             "memory_write", project_id=self.project, title="破坏性维护先预览再执行",
@@ -1489,7 +1534,7 @@ class ServiceTests(unittest.TestCase):
                 {"type": "file", "reference": "src/memweave/services.py"},
                 {"type": "host", "reference": "focused regression"},
             ],
-            operation_id="shape-lint-invariant",
+            status="active", operation_id="shape-lint-invariant",
         )
         install_rule = self.call(
             "memory_write", project_id=self.project, title="本机覆盖必须核对运行副本",
@@ -1498,7 +1543,7 @@ class ServiceTests(unittest.TestCase):
                 {"type": "file", "reference": "src/memweave/services.py"},
                 {"type": "host", "reference": "focused regression"},
             ],
-            operation_id="shape-lint-install-rule",
+            status="active", operation_id="shape-lint-install-rule",
         )
         review = self.call("memory_review", task_id=task["id"])
         risks = review["consolidation"]["lint"]["promotion_risks"]
@@ -1527,7 +1572,7 @@ class ServiceTests(unittest.TestCase):
                 {"type": "file", "reference": "src/memweave/services.py"},
                 {"type": "host", "reference": "focused regression"},
             ],
-            operation_id="rewrite-lint-long",
+            status="active", operation_id="rewrite-lint-long",
         )
         phase_record = self.call(
             "memory_write", project_id=self.project, title="Phase 9 客户端巡检",
@@ -1536,7 +1581,7 @@ class ServiceTests(unittest.TestCase):
                 {"type": "file", "reference": "src/memweave/services.py"},
                 {"type": "host", "reference": "focused regression"},
             ],
-            operation_id="rewrite-lint-phase",
+            status="active", operation_id="rewrite-lint-phase",
         )
         crisp = self.call(
             "memory_write", project_id=self.project, title="破坏性维护先预览再执行",
@@ -1545,7 +1590,7 @@ class ServiceTests(unittest.TestCase):
                 {"type": "file", "reference": "src/memweave/services.py"},
                 {"type": "host", "reference": "focused regression"},
             ],
-            operation_id="rewrite-lint-crisp",
+            status="active", operation_id="rewrite-lint-crisp",
         )
         risks = self.call("memory_review", task_id=task["id"])[
             "consolidation"
@@ -1590,17 +1635,17 @@ class ServiceTests(unittest.TestCase):
             "memory_write", project_id=self.project, title="Token refresh constraint",
             body="Apply only when refresh tokens are opaque.",
             sources=[{"type": "user", "reference": "明确输入"}],
-            evidence=self._sample_evidence(), operation_id="index-active",
+            evidence=self._sample_evidence(), status="active", operation_id="index-active",
         )
         cues_only = self.call(
             "memory_write", project_id=self.project, title="Cue-only knowledge",
             body="## 适用范围\n\nRetrieval cues: 刷新令牌 refresh token",
-            sources=[{"type": "host", "reference": "seed"}], operation_id="index-cues",
+            sources=[{"type": "host", "reference": "seed"}], status="active", operation_id="index-cues",
         )
         plain = self.call(
             "memory_write", project_id=self.project, title="Plain fact",
             body="First line is the summary.\nSecond line is only detail.",
-            sources=[{"type": "host", "reference": "seed"}], operation_id="index-plain",
+            sources=[{"type": "host", "reference": "seed"}], status="active", operation_id="index-plain",
         )
         candidate = self.call(
             "memory_write", project_id=self.project, title="Unreviewed note",
@@ -1609,7 +1654,7 @@ class ServiceTests(unittest.TestCase):
         )
         retired = self.call(
             "memory_write", project_id=self.project, title="Old rule", body="Retired body.",
-            sources=[{"type": "host", "reference": "seed"}], operation_id="index-retired-write",
+            sources=[{"type": "host", "reference": "seed"}], status="active", operation_id="index-retired-write",
         )
         self.call(
             "memory_update", memory_id=retired["id"], expected_revision=retired["revision"],
@@ -1773,7 +1818,7 @@ class ServiceTests(unittest.TestCase):
         memory = self.call(
             "memory_write", project_id=self.project, title="Derived record",
             body="INDEX_BODY_BEFORE", sources=[{"type": "host", "reference": "seed"}],
-            operation_id="index-derived",
+            status="active", operation_id="index-derived",
         )
         knowledge_dir = self.service.vault.home / "knowledge"
 
@@ -1820,7 +1865,7 @@ class ServiceTests(unittest.TestCase):
         written = self.call(
             "memory_write", project_id=self.project, title="Indexed knowledge",
             body="Navigation target.", sources=[{"type": "host", "reference": "seed"}],
-            operation_id="index-knowledge",
+            status="active", operation_id="index-knowledge",
         )
         standalone = self.call("knowledge_index", project_id=self.project)
         task_review = self.call("memory_review", task_id=task["id"])
@@ -1834,7 +1879,7 @@ class ServiceTests(unittest.TestCase):
         memory = self.call(
             "memory_write", project_id=self.project, title="Context target",
             body="CONTEXT_INJECTION_SENTINEL", sources=[{"type": "host", "reference": "seed"}],
-            operation_id="context-index",
+            status="active", operation_id="context-index",
         )
         before = self.call("context_get", project_id=self.project)["text"]
         index = self.call("knowledge_index", project_id=self.project)

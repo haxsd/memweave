@@ -665,7 +665,12 @@
         metrics.append(metric);
       });
       projectBody.append(metrics,node("div","section-label","项目长期知识"),overviewMemoryList());
-      projectBody.append(node("p","scope-note","这里只显示当前项目范围的知识，不混入跨项目用户知识。候选知识需显式启用；Markdown 存放在 %USERPROFILE%\\.memweave\\knowledge\\。"));
+      const observation = (state.status && state.status.knowledge_loop && state.status.knowledge_loop.observation) || {};
+      const observationNote = observation.label
+        ? observation.label + "。" + (observation.note || "注入不能当成模型已经用上这些知识。")
+        : "闭环只能证明知识被注入了上下文，采用情况尚未观察。";
+      projectBody.append(node("p","scope-note",observationNote));
+      projectBody.append(node("p","scope-note","这里只显示当前项目范围的知识，不混入跨项目用户知识。写入默认是候选；进入召回需审查通过或在此明确启用。Markdown 存放在 %USERPROFILE%\\.memweave\\knowledge\\。"));
 
       const scopeCounts = knowledge.by_scope || {}, globalStatusCounts = knowledge.by_status || {};
       const global = node("details","global-summary");
@@ -1020,7 +1025,7 @@
         field("知识标题","title",{required:true}),
         selectField("适用范围","scope",[["project","当前项目"],["user","用户范围 · 明确偏好/规则"]]),
         selectField("知识类型","kind",[["fact","事实"],["decision","决策"],["lesson","经验"],["preference","偏好"]]),
-        selectField("保存状态","status",[["active","直接启用 · 用于后续检索与上下文"],["candidate","先存为候选 · 核对后再启用"]]),
+        selectField("保存状态","status",[["candidate","先存为候选 · 审查或确认后再进入召回"],["active","明确启用 · 用于后续检索与上下文"]]),
         field("知识内容","body",{type:"textarea",required:true,hint:"说明内容、适用条件与依据。本次输入会记录为用户明确提供的来源。",rows:7})
       ],"保存知识",async values=>{
         const status=values.get("status"),scope=values.get("scope");

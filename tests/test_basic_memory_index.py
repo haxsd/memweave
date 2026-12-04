@@ -30,6 +30,7 @@ class BasicMemoryIndexTests(unittest.TestCase):
             [{"type": "host", "reference": "test"}],
             "memory",
             project_id=self.project["id"],
+            status="active",
         )
         record = self.service.memory_read(memory["id"])
         markdown_path = self.home / record["path"]
@@ -59,6 +60,7 @@ class BasicMemoryIndexTests(unittest.TestCase):
             [{"type": "host", "reference": "test"}],
             "memory",
             project_id=self.project["id"],
+            status="active",
         )
         database = self.home / "index" / "basic-memory" / "memory.db"
         other_connection = sqlite3.connect(database)

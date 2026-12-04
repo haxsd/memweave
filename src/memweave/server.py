@@ -231,7 +231,7 @@ def create_server(
             "use an explicit side task (task_open parent_task_id) or wait for the owner to close/release it. "
             "Use WorkUnits for parallel subagents inside the active task and keep each unit revision separate; subagents share the parent claim. "
             "Restore current task, running or blocked WorkUnits, knowledge and local structure before work. "
-            "Use system_status.knowledge_loop for review debt, orphan candidates, migration/source risk and injection coverage. "
+            "Use system_status.knowledge_loop for review debt, orphan candidates, migration/source risk, injection coverage and the observation label (injected vs adoption unobserved). "
             "Use the bounded task list to search archived work only when the current context is insufficient. "
             "Hooks are lifecycle signals and startup adapters, never task or memory storage; "
             "use the running MCP for prompt-relevant recall and checkpoint maintenance."
@@ -540,12 +540,13 @@ def create_server(
     def memweave_memory_write(title: str, body: str, sources: list[str], operation_id: str,
                              scope: str = "project", project_id: str | None = None,
                              kind: str = "fact",
-                             status: str = "active",
+                             status: str = "candidate",
                              evidence: list[str] | None = None,
                              trigger: str | None = None,
                              invariant: str | None = None,
                              counterexample: str | None = None) -> dict[str, Any]:
-        """Save evidence-backed project knowledge as active by default; candidate is for uncertain claims.
+        """Save knowledge as candidate by default; it enters recall only after review or explicit activation.
+
 
         Optional trigger/invariant/counterexample make constraint and procedure knowledge directly
         actionable for the next agent without re-reading the source record.
@@ -569,6 +570,9 @@ def create_server(
             "kind": kind,
             "status": status,
             "evidence": _parse_evidence(evidence),
+            "trigger": trigger,
+            "invariant": invariant,
+            "counterexample": counterexample,
         })
 
     @server.tool(annotations=read_only, structured_output=True)

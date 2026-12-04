@@ -144,57 +144,132 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
                             violations.append(f"{tool.name}.{name}")
                 self.assertEqual(violations, [])
 
-    async def test_agent_memory_write_defaults_to_active_and_candidate_stays_opt_in(self):
+    async def test_agent_memory_write_defaults_to_candidate_until_review_or_explicit_enable(self):
+        async with asyncio.timeout(40):
+            async with self.client() as client:
+                async def call(action, **parameters):
+                    response = await client.call_tool("memweave_" + action, parameters)
+                    self.assertFalse(response.is_error, str(response.content))
+                    return response.structured_content["data"]
+
+                project = await call(
+                    "project_register", root=self.temporary.name, name="candidate default",
+                    operation_id="project",
+                )
+                await call("workspace_prepare", root=self.temporary.name, intent="inspect")
+                written = await call(
+                    "memory_write", project_id=project["id"], title="phase note",
+                    body="candidate default sentinel should stay hidden",
+                    sources=["host:test"], operation_id="memory",
+                )
+                self.assertEqual(written["status"], "candidate")
+                hidden = await call(
+                    "memory_search", project_id=project["id"],
+                    query="candidate default sentinel",
+                )
+                self.assertEqual(hidden["items"], [])
+                prepared = await call(
+                    "workspace_prepare", root=self.temporary.name, intent="inspect",
+                    query="candidate default sentinel",
+                )
+                self.assertNotIn(
+                    written["id"],
+                    {source["id"] for source in prepared["context"]["included_sources"]},
+                )
+                self.assertEqual(prepared["knowledge_observation"]["adoption_state"], "unobserved")
+                self.assertIn("采用未观察", prepared["knowledge_observation"]["label"])
+
+                await call(
+                    "memory_activate", memory_id=written["id"],
+                    expected_revision=written["revision"], expected_etag=written["etag"],
+                    operation_id="activate",
+                )
+                self.assertEqual((await call("memory_read", memory_id=written["id"]))["status"], "active")
+                visible = await call(
+                    "memory_search", project_id=project["id"],
+                    query="candidate default sentinel",
+                )
+                self.assertEqual([item["id"] for item in visible["items"]], [written["id"]])
+
+                task = await call(
+                    "task_open", project_id=project["id"], title="review gate",
+                    goal="promote reviewed knowledge", acceptance=["reviewed knowledge is recalled"],
+                    operation_id="review-task",
+                )
+                closed = await call(
+                    "task_close", task_id=task["id"], expected_revision=task["revision"],
+                    expected_etag=task["etag"], outcome="completed",
+                    summary="ready for review",
+                    acceptance_results=["closed"],
+                    operation_id="review-close",
+                )
+                reviewed_write = await call(
+                    "memory_write", project_id=project["id"], title="reviewed invariant",
+                    body="reviewed-invariant-marker enters recall only after review",
+                    sources=[f"task:{task['id']}"], operation_id="review-memory",
+                )
+                self.assertEqual(reviewed_write["status"], "candidate")
+                still_hidden = await call(
+                    "memory_search", project_id=project["id"],
+                    query="reviewed-invariant-marker",
+                )
+                self.assertEqual(still_hidden["items"], [])
+                await call(
+                    "memory_review_complete", task_id=task["id"],
+                    expected_revision=closed["revision"], expected_etag=closed["etag"],
+                    memory_ids=[reviewed_write["id"]], summary="promote one invariant",
+                    operation_id="review-complete",
+                )
+                self.assertEqual(
+                    (await call("memory_read", memory_id=reviewed_write["id"]))["status"],
+                    "active",
+                )
+                recalled = await call(
+                    "memory_search", project_id=project["id"],
+                    query="reviewed-invariant-marker",
+                )
+                self.assertEqual([item["id"] for item in recalled["items"]], [reviewed_write["id"]])
+                reused = await call(
+                    "workspace_prepare", root=self.temporary.name, intent="inspect",
+                    query="reviewed-invariant-marker",
+                )
+                self.assertIn(
+                    reviewed_write["id"],
+                    {source["id"] for source in reused["context"]["included_sources"]},
+                )
+                self.assertEqual(reused["knowledge_observation"]["adoption_state"], "unobserved")
+                self.assertTrue(
+                    any(item["memory_id"] == reviewed_write["id"]
+                        for item in reused["knowledge_observation"]["injected"])
+                )
+                self.assertIn("已注入", reused["knowledge_observation"]["label"])
+
+    async def test_mcp_memory_write_forwards_structured_constraint_fields(self):
         async with asyncio.timeout(30):
             async with self.client() as client:
-                project = await client.call_tool("memweave_project_register", {
-                    "root": self.temporary.name, "name": "candidate default", "operation_id": "project",
-                })
-                self.assertFalse(project.is_error, str(project.content))
-                project_id = project.structured_content["data"]["id"]
-                prepared = await client.call_tool("memweave_workspace_prepare", {
-                    "root": self.temporary.name, "intent": "inspect",
-                })
-                self.assertFalse(prepared.is_error, str(prepared.content))
-                written = await client.call_tool("memweave_memory_write", {
-                    "project_id": project_id, "title": "phase note",
-                    "body": "candidate default sentinel should stay hidden",
-                    "sources": ["host:test"], "operation_id": "memory",
-                })
-                self.assertFalse(written.is_error, str(written.content))
-                active = written.structured_content["data"]
-                self.assertEqual(active["status"], "active")
-                visible = await client.call_tool("memweave_memory_search", {
-                    "project_id": project_id, "query": "candidate default sentinel",
-                })
-                self.assertEqual(
-                    [item["id"] for item in visible.structured_content["data"]["items"]],
-                    [active["id"]],
+                async def call(action, **parameters):
+                    response = await client.call_tool("memweave_" + action, parameters)
+                    self.assertFalse(response.is_error, str(response.content))
+                    return response.structured_content["data"]
+
+                project = await call(
+                    "project_register", root=self.temporary.name, name="structured fields",
+                    operation_id="project",
                 )
-                candidate = await client.call_tool("memweave_memory_write", {
-                    "project_id": project_id, "title": "unapproved deployment note",
-                    "body": "zephyr quarantine marker remains hidden until activation",
-                    "sources": ["host:test"], "status": "candidate",
-                    "operation_id": "explicit-candidate",
-                })
-                self.assertFalse(candidate.is_error, str(candidate.content))
-                candidate = candidate.structured_content["data"]
-                hidden = await client.call_tool("memweave_memory_search", {
-                    "project_id": project_id, "query": "zephyr quarantine marker",
-                })
-                self.assertEqual(hidden.structured_content["data"]["items"], [])
-                activated = await client.call_tool("memweave_memory_activate", {
-                    "memory_id": candidate["id"], "expected_revision": candidate["revision"],
-                    "expected_etag": candidate["etag"], "operation_id": "activate",
-                })
-                self.assertFalse(activated.is_error, str(activated.content))
-                visible_candidate = await client.call_tool("memweave_memory_search", {
-                    "project_id": project_id, "query": "zephyr quarantine marker",
-                })
-                self.assertEqual(
-                    [item["id"] for item in visible_candidate.structured_content["data"]["items"]],
-                    [candidate["id"]],
+                await call("workspace_prepare", root=self.temporary.name, intent="inspect")
+                written = await call(
+                    "memory_write", project_id=project["id"], title="长连接必须复用令牌",
+                    body="避免重复登录和令牌泄漏。", sources=["host:test"],
+                    kind="constraint", trigger="接入新的长连接客户端时",
+                    invariant="必须复用同一 refresh token",
+                    counterexample="为每个连接单独登录",
+                    operation_id="structured-mcp",
                 )
+                self.assertEqual(written["status"], "candidate")
+                stored = await call("memory_read", memory_id=written["id"])
+                self.assertEqual(stored["trigger"], "接入新的长连接客户端时")
+                self.assertEqual(stored["invariant"], "必须复用同一 refresh token")
+                self.assertEqual(stored["counterexample"], "为每个连接单独登录")
 
     async def test_workspace_prepare_injects_only_active_knowledge_index_by_default(self):
         async with asyncio.timeout(40):
@@ -217,7 +292,7 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
                 active = await call(
                     "memory_write", project_id=project["id"], title="ACTIVE_MCP_INDEX",
                     body="Active navigation entry from MCP.", sources=["host:test"],
-                    operation_id="active",
+                    status="active", operation_id="active",
                 )
                 candidate = await call(
                     "memory_write", project_id=project["id"], title="CANDIDATE_MCP_INDEX",
@@ -827,7 +902,7 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
                         "src/memweave/server.py", task["id"],
                         "checkpoint_abcdef123456", "https://example.test/doc", "deadbee",
                     ],
-                    operation_id="plain-sources",
+                    status="active", operation_id="plain-sources",
                 )
                 self.assertEqual(memory["status"], "active")
                 hits = await call(

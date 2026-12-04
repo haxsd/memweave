@@ -49,9 +49,9 @@ class HookWorkflowTests(unittest.TestCase):
         self.call("memory_write", title="项目约束",
                   body="PROJECT_RULE_VISIBLE 实现修复 OLD_TASK_GOAL_MUST_NOT_LEAK",
                   project_id=self.project["id"],
-                  sources=[{"type": "user", "reference": "明确约束"}], operation_id="memory")
+                  sources=[{"type": "user", "reference": "明确约束"}], status="active", operation_id="memory")
         self.call("memory_write", title="用户偏好", body="PRIVATE_USER_PREFERENCE", scope="user",
-                  sources=[{"type": "user", "reference": "明确偏好"}], operation_id="user")
+                  sources=[{"type": "user", "reference": "明确偏好"}], status="active", operation_id="user")
         task = self.task()
         response = self.hook("sessionStart")
         context = response.get("additional_context", "")

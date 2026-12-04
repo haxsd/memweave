@@ -36,7 +36,7 @@ class ContextTests(unittest.TestCase):
         architecture = self.map_architecture()
         memory = self.call("memory_write", project_id=self.project, title="auth policy",
                            body="Keep refresh tokens outside browser scripts.",
-                           sources=[{"type": "user", "reference": "explicit rule"}], operation_id="memory")
+                           sources=[{"type": "user", "reference": "explicit rule"}], status="active", operation_id="memory")
         task = self.call("task_open", project_id=self.project, title="auth fix", goal="Verify refresh expiry",
                          acceptance=["Expiry checked"], operation_id="task")
         self.call("task_checkpoint", task_id=task["id"], expected_revision=1, expected_etag=task["etag"],
@@ -70,7 +70,7 @@ class ContextTests(unittest.TestCase):
 
     def test_user_preferences_are_included_by_default_without_matching_the_code_query(self):
         preference = self.call("memory_write", scope="user", kind="preference", title="说明方式",
-                               body="先说明结论，再列验证结果。", operation_id="preference",
+                               body="先说明结论，再列验证结果。", status="active", operation_id="preference",
                                sources=[{"type": "user", "reference": "长期明确偏好"}])
         candidate = self.call("memory_write", project_id=self.project, title="auth guess", body="UNVERIFIED",
                               status="candidate", operation_id="guess",
@@ -88,7 +88,7 @@ class ContextTests(unittest.TestCase):
         self.map_architecture()
         for position in range(5):
             self.call("memory_write", project_id=self.project, title=f"auth rule {position}",
-                      body="Useful auth constraint. " * 200, operation_id=f"memory-{position}",
+                      body="Useful auth constraint. " * 200, status="active", operation_id=f"memory-{position}",
                       sources=[{"type": "user", "reference": "explicit"}])
         for budget in (500, 900, 12000):
             context = self.call("context_get", project_id=self.project, query="auth", budget=budget)
@@ -101,7 +101,7 @@ class ContextTests(unittest.TestCase):
     def test_small_budget_keeps_a_useful_knowledge_excerpt_among_many_matches(self):
         for position in range(20):
             self.call("memory_write", project_id=self.project, title=f"auth rule {position}",
-                      body="Keep refresh tokens outside browser scripts.", operation_id=f"rule-{position}",
+                      body="Keep refresh tokens outside browser scripts.", status="active", operation_id=f"rule-{position}",
                       sources=[{"type": "user", "reference": "explicit"}])
         context = self.call("context_get", project_id=self.project, query="auth", budget=900)
         self.assertIn("Keep refresh tokens", context["text"])
@@ -115,7 +115,7 @@ class ContextTests(unittest.TestCase):
             title="任务接续方法",
             body="切换工具前保存检查点，恢复时读取当前任务和下一步。",
             sources=[{"type": "user", "reference": "输入"}],
-            operation_id="continuation",
+            status="active", operation_id="continuation",
         )
         self.call(
             "memory_write",
@@ -123,7 +123,7 @@ class ContextTests(unittest.TestCase):
             title="验收候选知识",
             body="候选知识经核对并明确启用后，才进入常规检索与上下文。",
             sources=[{"type": "host", "reference": "验收"}],
-            operation_id="acceptance",
+            status="active", operation_id="acceptance",
         )
         context = self.call(
             "context_get",
@@ -147,7 +147,7 @@ class ContextTests(unittest.TestCase):
             "memory_write", project_id=self.project, title="Markdown navigation sentinel",
             body="Visible without the derived SQLite index.",
             sources=[{"type": "user", "reference": "explicit"}],
-            operation_id="index-unavailable-memory",
+            status="active", operation_id="index-unavailable-memory",
         )
         fresh = Service(self.service.vault.home)
         prepared = fresh.dispatch(
@@ -171,7 +171,7 @@ class ContextTests(unittest.TestCase):
         memory = self.call(
             "memory_write", project_id=self.project, title="unrelated project note",
             body="This should require a matching query.",
-            sources=[{"type": "user", "reference": "explicit"}], operation_id="project-memory",
+            sources=[{"type": "user", "reference": "explicit"}], status="active", operation_id="project-memory",
         )
         context = self.call("context_get", project_id=self.project, task_id=task["id"])
         self.assertNotIn(memory["id"], {source["id"] for source in context["included_sources"]})
@@ -182,7 +182,7 @@ class ContextTests(unittest.TestCase):
         memory = self.call(
             "memory_write", project_id=self.project, title="Basic Memory context boundary",
             body="The search row is the only canonical retrieval result.",
-            sources=[{"type": "host", "reference": "test"}], operation_id="retrieval",
+            sources=[{"type": "host", "reference": "test"}], status="active", operation_id="retrieval",
         )
         hit = self.call("memory_search", project_id=self.project, query="canonical retrieval")["items"][0]
         self.assertEqual(hit["id"], memory["id"])
@@ -226,7 +226,7 @@ class ContextTests(unittest.TestCase):
                 "memory_write", project_id=self.project, title=f"tight rule {position}",
                 body="Keep refresh tokens outside browser scripts. " * 40,
                 sources=[{"type": "user", "reference": "explicit"}],
-                operation_id=f"tight-memory-{position}",
+                status="active", operation_id=f"tight-memory-{position}",
             )
         context = self.call(
             "context_get", project_id=self.project, task_id=task["id"],
@@ -279,7 +279,7 @@ class ContextTests(unittest.TestCase):
                 "memory_write", project_id=self.project, title=f"auth memory {position}",
                 body="An older auth detail. " * 120,
                 sources=[{"type": "user", "reference": "explicit"}],
-                operation_id=f"memory-{position}",
+                status="active", operation_id=f"memory-{position}",
             )
         context = self.call(
             "context_get", project_id=self.project, task_id=task["id"],
@@ -410,12 +410,12 @@ class ContextTests(unittest.TestCase):
         own_memory = self.call(
             "memory_write", project_id=self.project, title="auth boundary",
             body="Current project validates refresh expiry at the boundary.",
-            sources=[{"type": "host", "reference": "test"}], operation_id="own-memory",
+            sources=[{"type": "host", "reference": "test"}], status="active", operation_id="own-memory",
         )
         self.call(
             "memory_write", project_id=other_project, title="other boundary",
             body="auth zephyr marker belongs to another project.",
-            sources=[{"type": "host", "reference": "test"}], operation_id="other-memory",
+            sources=[{"type": "host", "reference": "test"}], status="active", operation_id="other-memory",
         )
         before = self.call(
             "context_get", project_id=self.project, query="auth boundary", budget=3000
@@ -447,7 +447,7 @@ class ContextTests(unittest.TestCase):
         self.call(
             "memory_write", project_id=self.project, title="ACTIVE_ONLY_NAV",
             body="Navigation row included in the default context.",
-            sources=[{"type": "user", "reference": "explicit"}], operation_id="default-index",
+            sources=[{"type": "user", "reference": "explicit"}], status="active", operation_id="default-index",
         )
         task = self.call(
             "task_open", project_id=self.project, title="default index task",
@@ -505,12 +505,12 @@ class ContextTests(unittest.TestCase):
             self.call(
                 "memory_write", project_id=self.project, title=f"bulk active {position:02d}",
                 body="Bulk navigation entry body.", sources=[{"type": "host", "reference": "seed"}],
-                operation_id=f"bulk-nav-{position:02d}",
+                status="active", operation_id=f"bulk-nav-{position:02d}",
             )
         newest = self.call(
             "memory_write", project_id=self.project, title="ACTIVE_NEWEST_NAV",
             body="Newest navigation row.", sources=[{"type": "host", "reference": "seed"}],
-            operation_id="active-newest-nav",
+            status="active", operation_id="active-newest-nav",
         )
         context = self.call(
             "context_get", project_id=self.project, query="auth", budget=12000,
@@ -557,7 +557,7 @@ class ContextTests(unittest.TestCase):
                 "memory_write", project_id=self.project, title=f"tiny index entry {position}",
                 body="Long navigation body so the index would consume budget. " * 6,
                 sources=[{"type": "user", "reference": "explicit"}],
-                operation_id=f"tiny-index-{position}",
+                status="active", operation_id=f"tiny-index-{position}",
             )
         context = self.call(
             "context_get", project_id=self.project, task_id=task["id"],

@@ -427,7 +427,7 @@
         <article class="card">
           <p class="kicker">01 长任务不跑偏</p>
           <p>任务做久了，AI 容易忘记目标、重复试错，甚至被中间细节带偏。</p>
-          <p>MemWeave 把目标、失败和下一步记在本机，每次压缩或新会话后都带回来，减少这种偏移。</p>
+          <p>MemWeave 把目标、失败和下一步记在本机。数据始终可从本机恢复；自动压缩快照目前只有 Codex 的 PreCompact 会写，Cursor 等没有压缩 Hook 的宿主需要在新会话或上下文丢失后再调用 workspace_prepare。</p>
           <div class="flow">
             <span class="tag">长上下文</span><span class="arr">→</span>
             <span class="tag">多次压缩</span><span class="arr">→</span>
@@ -714,7 +714,7 @@
           </div>
         </article>
       </div>
-      <div class="callout">取消的任务直接归档；完成的任务先进入 pending_review，审查通过后才产生 active 知识。审查责任、时机和标准见 <a href="#ch-05">第 05 章</a>。</div>
+      <div class="callout">取消的任务直接归档；完成的任务先进入 pending_review。知识写入默认是 candidate，不进入召回；审查通过（<code>memory_review_complete</code>）或用户明确启用后，才会成为 active 并进入检索与上下文。审查责任、时机和标准见 <a href="#ch-05">第 05 章</a>。</div>
     </div>
 
     <p class="lead" style="margin-top:18px">
@@ -722,7 +722,7 @@
     </p>
 
     <p class="takeaway">
-      <strong>一句话：</strong>任务文件保留最新状态，检查点文件保留历史快照；阶段文件标记任务内部的边界，工作单元文件记录并行分工；任务关闭后先进入 pending_review，审查通过后才产生 active 知识文件。
+      <strong>一句话：</strong>任务文件保留最新状态，检查点文件保留历史快照；阶段文件标记任务内部的边界，工作单元文件记录并行分工；任务关闭后先进入 pending_review，知识默认先写成 candidate，审查通过或明确启用后才产生进入召回的 active 知识文件。
     </p>
   </section>
 
@@ -965,13 +965,13 @@
     <div class="frame" style="margin-top:16px">
       <div class="frame-head">
         <h3>闭环不是感觉，而是可观测状态</h3>
-        <p><code>system_status.knowledge_loop</code> 汇总长期记忆闭环的真实债务和证据，不靠“用了很久应该有效”来判断。</p>
+        <p><code>system_status.knowledge_loop</code> 汇总长期记忆闭环的真实债务和证据，并用白话标出「已注入哪些，采用未观察」。不靠“用了很久应该有效”来判断，也不把注入当成模型已经采用。</p>
       </div>
       <div class="grid cols-2">
         <div class="card">
           <p class="kicker">会被暴露的债务</p>
           <p>待审任务/阶段龄期、孤立 candidate、迁移激活但未核验的记录、缺失来源、无证据和单来源风险。没有注入追踪时，不回退成“零召回”结论，而是明确标记为未观测。</p>
-          <p class="muted" style="margin-top:10px"><code>workspace_prepare</code> 记录本次真正进入 <code>included_sources</code> 的知识；导航索引里只出现标题不算召回证据。</p>
+          <p class="muted" style="margin-top:10px"><code>workspace_prepare</code> 记录本次真正进入 <code>included_sources</code> 的知识，并给出「已注入，采用未观察」的说明；导航索引里只出现标题不算召回证据。</p>
         </div>
         <div class="card">
           <p class="kicker">会被验证的行为</p>

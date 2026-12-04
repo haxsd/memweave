@@ -29,7 +29,7 @@ class LongTermMemoryTests(unittest.TestCase):
             "memory_write", project_id=self.project, title="Experiment branch decision",
             body="Maintain an isolated quasar experiment branch.",
             sources=[{"type": "host", "reference": "Reviewed project decision"}],
-            kind="decision", operation_id="branch-decision",
+            kind="decision", status="active", operation_id="branch-decision",
         )
         parameters = dict(
             memory_id=memory["id"], expected_revision=memory["revision"],
