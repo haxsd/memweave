@@ -20,6 +20,21 @@ CODEX_LEGACY_HOOK_EVENTS = (
 )
 
 
+def mcp_python_executable(
+    executable: str | Path | None = None,
+    *,
+    is_windows: bool | None = None,
+) -> Path:
+    """Return the interpreter path for stdio MCP servers, preferring pythonw.exe on Windows."""
+    path = Path(executable or sys.executable).absolute()
+    windows = (os.name == "nt") if is_windows is None else is_windows
+    if windows and path.name.lower() == "python.exe":
+        candidate = path.with_name("pythonw.exe")
+        if candidate.is_file():
+            return candidate
+    return path
+
+
 def server_command(home: Path, toolset: str | None = None, *, diagnostic: bool = False) -> dict:
     """Return the one configured MCP entry; toolset is accepted only for legacy callers."""
     if toolset not in (None, "core", "full", "universal"):
@@ -28,7 +43,7 @@ def server_command(home: Path, toolset: str | None = None, *, diagnostic: bool =
     if diagnostic:
         args.append("--diagnostic")
     return {
-        "command": str(Path(sys.executable).absolute()),
+        "command": str(mcp_python_executable()),
         "args": args,
         "env": {"PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"},
     }
@@ -40,6 +55,7 @@ def codex_server_command(home: Path) -> dict:
 
 def client_configuration(client: str, kind: str, home: Path, toolset: str | None = None, *, root=None) -> str:
     server = server_command(home)
+    hook_python = str(Path(sys.executable).absolute())
     if kind == "hooks":
         if client not in ("cursor", "codex"):
             raise DiagnosticError("RECORD_INVALID", "This client does not use MemWeave lifecycle Hooks.")
@@ -49,7 +65,7 @@ def client_configuration(client: str, kind: str, home: Path, toolset: str | None
             hooks = {}
             for event in CODEX_HOOK_EVENTS:
                 arguments = [
-                    server["command"], "-X", "utf8", "-m", "memweave", "hook",
+                    hook_python, "-X", "utf8", "-m", "memweave", "hook",
                     "--home", str(home.expanduser().resolve()), "--client", "codex",
                     "--event", event, "--root", str(Path(root).resolve()),
                 ]
@@ -70,7 +86,7 @@ def client_configuration(client: str, kind: str, home: Path, toolset: str | None
         hooks = {}
         for event in CURSOR_HOOK_EVENTS:
             arguments = [
-                server["command"], "-X", "utf8", "-m", "memweave", "hook",
+                hook_python, "-X", "utf8", "-m", "memweave", "hook",
                 "--home", str(home.expanduser().resolve()),
                 "--client", "cursor", "--event", event,
             ]

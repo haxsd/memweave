@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from memweave.diagnostics import CLIENT_BOOTSTRAP_CHANNELS, Diagnostics
-from memweave.integrations import client_configuration, server_command
+from memweave.integrations import client_configuration, mcp_python_executable, server_command
 from memweave.server import create_server
 
 
@@ -81,6 +81,34 @@ class ServerStartupTests(unittest.TestCase):
                                 capture_output=True, text=True, check=False)
         self.assertIn("boom", result.stdout + result.stderr)
         self.assertNotIn("ERR=RuntimeError", result.stdout, result.stdout + result.stderr)
+
+    def test_mcp_python_executable_prefers_pythonw_only_on_windows_when_present(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scripts = Path(directory) / "Scripts"
+            scripts.mkdir()
+            python_exe = scripts / "python.exe"
+            python_exe.write_bytes(b"")
+            self.assertEqual(mcp_python_executable(python_exe, is_windows=True), python_exe)
+
+            pythonw_exe = scripts / "pythonw.exe"
+            pythonw_exe.write_bytes(b"")
+            self.assertEqual(mcp_python_executable(python_exe, is_windows=True), pythonw_exe)
+            self.assertEqual(mcp_python_executable(python_exe, is_windows=False), python_exe)
+
+    def test_hooks_keep_console_python_while_mcp_server_uses_gui_interpreter(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            home = root / ".memweave"
+            expected_hook_python = str(Path(sys.executable).absolute())
+            cursor_hooks = json.loads(client_configuration("cursor", "hooks", home))
+            for entries in cursor_hooks["hooks"].values():
+                self.assertIn(expected_hook_python, entries[0]["command"])
+                self.assertNotIn("pythonw.exe", entries[0]["command"].lower())
+            codex_hooks = json.loads(client_configuration("codex", "hooks", home, root=root))
+            for groups in codex_hooks["hooks"].values():
+                command = groups[0]["hooks"][0]["command"]
+                self.assertIn(expected_hook_python, command)
+                self.assertNotIn("pythonw.exe", command.lower())
 
 
 if __name__ == "__main__":

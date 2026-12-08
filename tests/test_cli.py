@@ -7,6 +7,8 @@ import tomllib
 import unittest
 from pathlib import Path
 
+from memweave.integrations import mcp_python_executable
+
 
 class CliTests(unittest.TestCase):
     def setUp(self):
@@ -109,7 +111,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         server = json.loads(completed.stdout)["mcpServers"]["memweave"]
         self.assertEqual(server["args"], ["-m", "memweave", "serve", "--home", str(self.home)])
-        self.assertEqual(Path(server["command"]), Path(sys.executable))
+        self.assertEqual(Path(server["command"]), mcp_python_executable())
         self.assertFalse(self.home.exists())
         self.assertFalse((Path(self.temporary.name) / ".cursor").exists())
 
@@ -118,7 +120,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         server = tomllib.loads(completed.stdout)["mcp_servers"]["memweave"]
         self.assertEqual(server["args"][-1], str(self.home))
-        self.assertEqual(Path(server["command"]), Path(sys.executable))
+        self.assertEqual(Path(server["command"]), mcp_python_executable())
         self.assertEqual(server["env"]["PYTHONUTF8"], "1")
         self.assertTrue(server["required"])
         self.assertEqual(server["startup_readiness"], "catalog")
