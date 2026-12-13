@@ -4,9 +4,12 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+from filelock import FileLock
 
 from memweave.diagnostics import DiagnosticError
 from memweave.storage import (
@@ -298,6 +301,102 @@ except DiagnosticError as error:
             outcomes.append(stdout.strip())
         self.assertCountEqual(outcomes, ["ok", "VERSION_CONFLICT"])
         self.assertIn(self.vault.read("memory_one")["body"], ("writer-a", "writer-b"))
+
+    def test_reads_succeed_without_blocking_while_writer_holds_write_lock(self):
+        self.create()
+        expected = self.vault.read("memory_one")
+        holder = FileLock(self.vault.home / "runtime" / "write.lock", timeout=1)
+        with holder:
+            self.assertEqual(self.vault.read("memory_one")["body"], "可复用的中文知识")
+            self.assertEqual(self.vault.read_path(expected["path"])["id"], "memory_one")
+            self.assertEqual(self.vault.file_etag(expected["path"]), expected["etag"])
+            self.assertEqual(
+                [item["id"] for item in self.vault.list_records("memory")], ["memory_one"]
+            )
+            listed = self.vault.list_record_metadata("memory")
+        self.assertEqual([item["id"] for item in listed], ["memory_one"])
+
+    def test_reads_do_not_block_on_pending_operation_while_writer_is_active(self):
+        self.create()
+        with patch.object(self.vault, "_apply_change", side_effect=RuntimeError("mid-write")):
+            with self.assertRaises(RuntimeError):
+                self.vault.commit("pending", {"update": True}, lambda: (
+                    [{
+                        "record": {**self.record(body="recovered after unlock"), "revision": 2},
+                        "path": "records/memory_one.md",
+                        "expected": self.vault.read("memory_one")["etag"],
+                    }],
+                    {"id": "memory_one"},
+                ))
+        reader = Vault(self.vault.home)
+        holder = FileLock(self.vault.home / "runtime" / "write.lock", timeout=1)
+        with holder:
+            self.assertEqual(reader.read("memory_one")["body"], "可复用的中文知识")
+            self.assertEqual(
+                [item["id"] for item in reader.list_records("memory")], ["memory_one"]
+            )
+        self.assertEqual(reader.read("memory_one")["body"], "recovered after unlock")
+        self.assertEqual(reader.recovery_status()["items"], [])
+
+    def test_concurrent_readers_and_writers_on_same_record_stay_consistent(self):
+        self.create()
+        revisions = ["可复用的中文知识", *[f"rev-{index}" for index in range(1, 16)]]
+        expected = self.vault.read("memory_one")
+        failures = []
+        observed = set()
+        barrier = threading.Barrier(4)
+
+        def writer():
+            vault = Vault(self.vault.home)
+            barrier.wait(timeout=10)
+            for index in range(1, 16):
+                for attempt in range(10):
+                    try:
+                        current = vault.read("memory_one")
+                        vault.commit(f"rev-{index}-{attempt}", {"rev": index}, lambda: (
+                            [{
+                                "record": {
+                                    **{key: value for key, value in current.items()
+                                       if key not in ("body", "path", "etag")},
+                                    "body": f"rev-{index}", "revision": current["revision"] + 1,
+                                },
+                                "path": current["path"], "expected": current["etag"],
+                            }],
+                            {"id": "memory_one"},
+                        ))
+                        break
+                    except DiagnosticError as error:
+                        if error.code != "VERSION_CONFLICT" or attempt == 9:
+                            failures.append(f"writer {error.code}")
+                            return
+
+        def reader():
+            vault = Vault(self.vault.home)
+            barrier.wait(timeout=10)
+            for _ in range(12):
+                try:
+                    record = vault.read("memory_one")
+                    observed.add(record["body"])
+                    vault.read_path(record["path"])
+                    vault.file_etag(record["path"])
+                    vault.list_records("memory")
+                    vault.list_record_metadata("memory")
+                except Exception as error:  # noqa: BLE001 - surfaced through `failures`.
+                    failures.append(f"reader {type(error).__name__}: {error}")
+                    return
+
+        threads = [threading.Thread(target=writer)] + [
+            threading.Thread(target=reader) for _ in range(3)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=120)
+
+        self.assertEqual(failures, [])
+        self.assertTrue(observed <= set(revisions), observed - set(revisions))
+        self.assertEqual(Vault(self.vault.home).read("memory_one")["body"], "rev-15")
+        self.assertEqual(expected["id"], "memory_one")
 
     def test_evidence_normalization_validates_kind_reference_and_limits(self):
         normalized = normalize_evidence([

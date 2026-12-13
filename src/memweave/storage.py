@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,6 +38,23 @@ WORK_UNIT_STATUSES = ("pending", "running", "blocked", "completed", "cancelled")
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _retry_sharing_violation(action, *, attempts=6, base_delay=0.005):
+    """Run one filesystem action, retrying Windows sharing violations briefly.
+
+    Lock-free readers can overlap an in-place ``os.replace`` or ``unlink`` by a
+    concurrent writer. On Windows that surfaces as a transient ``PermissionError``
+    rather than a torn read, so a short bounded backoff is enough to converge.
+    """
+    for attempt in range(attempts):
+        try:
+            return action()
+        except PermissionError:
+            if attempt + 1 >= attempts:
+                raise
+            time.sleep(base_delay * (attempt + 1))
+    return None
 
 
 def digest(content: bytes) -> str:
@@ -216,6 +234,56 @@ class Vault:
         except Timeout as error:
             raise DiagnosticError("LOCK_BUSY", "Another writer is busy; retry with the same operation_id.") from error
 
+    def _recover_if_pending_and_unlocked(self) -> bool:
+        """Finish interrupted operations only when no writer currently holds the lock.
+
+        Readers never wait for the write lock. A live writer is already replaying
+        its own operation, so stepping aside leaves the reader with the atomically
+        replaced Markdown that is on disk.
+        """
+        (self.home / "runtime").mkdir(parents=True, exist_ok=True)
+        try:
+            with self.lock.acquire(timeout=0):
+                self._recover_locked()
+                return True
+        except Timeout:
+            return False
+
+    def _has_pending_operation(self, connection) -> bool:
+        return connection.execute(
+            "SELECT 1 FROM operations WHERE state != 'completed' LIMIT 1"
+        ).fetchone() is not None
+
+    def _ensure_recovered_if_idle(self) -> None:
+        with self.diagnostics._connect() as connection:
+            pending = self._has_pending_operation(connection)
+        if pending:
+            self._recover_if_pending_and_unlocked()
+
+    def _read_tombstone(self, record_id: str) -> bool:
+        """Read one tombstone and opportunistically finish a pending operation."""
+        with self.diagnostics._connect() as connection:
+            pending = self._has_pending_operation(connection)
+            deleted = connection.execute(
+                "SELECT 1 FROM tombstones WHERE id = ?", (record_id,)
+            ).fetchone() is not None
+        if pending and self._recover_if_pending_and_unlocked():
+            with self.diagnostics._connect() as connection:
+                deleted = connection.execute(
+                    "SELECT 1 FROM tombstones WHERE id = ?", (record_id,)
+                ).fetchone() is not None
+        return deleted
+
+    def _read_tombstones(self) -> set[str]:
+        """Read every tombstone in one read-only connection."""
+        with self.diagnostics._connect() as connection:
+            pending = self._has_pending_operation(connection)
+            deleted = {row[0] for row in connection.execute("SELECT id FROM tombstones")}
+        if pending and self._recover_if_pending_and_unlocked():
+            with self.diagnostics._connect() as connection:
+                deleted = {row[0] for row in connection.execute("SELECT id FROM tombstones")}
+        return deleted
+
     def initialize(self) -> dict:
         self.diagnostics.initialize()
         with self.locked():
@@ -285,10 +353,14 @@ class Vault:
 
     def _read_relative(self, relative: str) -> dict:
         target = self.target(relative)
-        try:
+
+        def read():
             if not target.is_file() or target.stat().st_size > MAX_RECORD_BYTES:
                 raise DiagnosticError("RECORD_INVALID", "Record exceeds the 256 KiB limit.")
-            content = target.read_bytes()
+            return target.read_bytes()
+
+        try:
+            content = _retry_sharing_violation(read, attempts=5)
         except FileNotFoundError as error:
             raise DiagnosticError("SOURCE_CHANGED", "Record was removed externally; rebuild the index.") from error
         except OSError as error:
@@ -339,34 +411,37 @@ class Vault:
         return counts
 
     def read(self, record_id: str) -> dict:
-        with self.locked():
-            self._recover_locked()
-            with self.diagnostics._connect() as connection:
-                deleted = connection.execute(
-                    "SELECT 1 FROM tombstones WHERE id = ?", (record_id,)
-                ).fetchone()
-            relative = self._find_record_path(record_id)
-            if relative is None or deleted is not None:
-                raise DiagnosticError("RECORD_NOT_FOUND", "Record not found in this memory home.")
+        deleted = self._read_tombstone(record_id)
+        relative = self._find_record_path(record_id)
+        if relative is None or deleted:
+            raise DiagnosticError("RECORD_NOT_FOUND", "Record not found in this memory home.")
+        try:
             record = self._read_relative(relative)
-            if record["id"] != record_id:
-                raise DiagnosticError("RECORD_INVALID", "Record identity changed; rebuild or repair the file.")
-            return record
+        except DiagnosticError as error:
+            # A concurrent writer may have forgotten the record after the lookup.
+            if error.code == "SOURCE_CHANGED" and (
+                self._read_tombstone(record_id) or not (self.home / relative).exists()
+            ):
+                raise DiagnosticError(
+                    "RECORD_NOT_FOUND", "Record not found in this memory home."
+                ) from error
+            raise
+        if record["id"] != record_id:
+            raise DiagnosticError("RECORD_INVALID", "Record identity changed; rebuild or repair the file.")
+        return record
 
     def read_path(self, relative: str) -> dict:
         """Read one current Markdown record by its vault-relative path."""
-        with self.locked():
-            self._recover_locked()
-            record = self._read_relative(relative)
-            with self.diagnostics._connect() as connection:
-                if connection.execute("SELECT 1 FROM tombstones WHERE id = ?", (record["id"],)).fetchone():
-                    raise DiagnosticError("RECORD_DELETED", "Record was explicitly forgotten.")
-            return record
+        record = self._read_relative(relative)
+        if self._read_tombstone(record["id"]):
+            raise DiagnosticError("RECORD_DELETED", "Record was explicitly forgotten.")
+        return record
 
     def _read_metadata_relative(self, relative: str) -> dict:
         """Read frontmatter only; the record body is neither loaded nor returned."""
         target = self.target(relative)
-        try:
+
+        def read_header() -> bytes:
             if not target.is_file() or target.stat().st_size > MAX_RECORD_BYTES:
                 raise DiagnosticError("RECORD_INVALID", "Record exceeds the 256 KiB limit.")
             header = bytearray()
@@ -382,11 +457,19 @@ class Vault:
                     header.extend(line)
                 else:
                     raise ValueError("Frontmatter is too large")
-            record = _validate_metadata(json.loads(header.decode("utf-8-sig")))
+            return bytes(header)
+
+        try:
+            header_bytes = _retry_sharing_violation(read_header, attempts=5)
+            record = _validate_metadata(json.loads(header_bytes.decode("utf-8-sig")))
             record["path"] = Path(relative).as_posix()
             return record
         except DiagnosticError:
             raise
+        except FileNotFoundError as error:
+            raise DiagnosticError(
+                "SOURCE_CHANGED", "Record was removed externally; rebuild the index."
+            ) from error
         except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError, RecursionError) as error:
             raise DiagnosticError(
                 "RECORD_INVALID", "Invalid Markdown record; preserve it and repair its metadata."
@@ -394,9 +477,10 @@ class Vault:
 
     def file_etag(self, relative: str) -> str:
         """Calculate one record etag without retaining its body."""
-        with self.locked():
-            self._recover_locked()
-            target = self.target(relative)
+        self._ensure_recovered_if_idle()
+        target = self.target(relative)
+
+        def read_etag() -> str:
             if not target.is_file() or target.stat().st_size > MAX_RECORD_BYTES:
                 raise DiagnosticError("RECORD_INVALID", "Record exceeds the 256 KiB limit.")
             value = hashlib.sha256()
@@ -404,6 +488,13 @@ class Vault:
                 while chunk := stream.read(65536):
                     value.update(chunk)
             return value.hexdigest()
+
+        try:
+            return _retry_sharing_violation(read_etag, attempts=5)
+        except FileNotFoundError as error:
+            raise DiagnosticError("SOURCE_CHANGED", "Record was removed externally; rebuild the index.") from error
+        except PermissionError as error:
+            raise DiagnosticError("SOURCE_CHANGED", "Record is unreadable; preserve it and inspect the file.") from error
 
     @staticmethod
     def _paginate_records(records: list[dict], limit: int | None, offset: int) -> list[dict]:
@@ -439,28 +530,30 @@ class Vault:
         ``offset`` explicitly.  This method still reads every matching body; a
         future SQLite metadata projection can move the page boundary into SQL.
         """
-        with self.locked():
-            self._recover_locked()
-            with self.diagnostics._connect() as connection:
-                deleted = {row[0] for row in connection.execute("SELECT id FROM tombstones")}
-            records = []
-            seen = set()
-            for relative in self._record_paths(record_type):
+        deleted = self._read_tombstones()
+        records = []
+        seen = set()
+        for relative in self._record_paths(record_type):
+            try:
                 record = self._read_relative(relative)
-                if record["id"] in deleted:
+            except DiagnosticError as error:
+                if error.code == "SOURCE_CHANGED" and not (self.home / relative).exists():
                     continue
-                if record["id"] in seen:
-                    raise DiagnosticError("RECORD_INVALID", "Duplicate record identity.")
-                seen.add(record["id"])
-                if record["type"] != record_type:
-                    continue
-                if project_id is not None and record.get("project_id") != project_id:
-                    continue
-                if scope is not None and record.get("scope") != scope:
-                    continue
-                records.append(record)
-            records.sort(key=lambda item: item["id"])
-            return self._paginate_records(records, limit, offset)
+                raise
+            if record["id"] in deleted:
+                continue
+            if record["id"] in seen:
+                raise DiagnosticError("RECORD_INVALID", "Duplicate record identity.")
+            seen.add(record["id"])
+            if record["type"] != record_type:
+                continue
+            if project_id is not None and record.get("project_id") != project_id:
+                continue
+            if scope is not None and record.get("scope") != scope:
+                continue
+            records.append(record)
+        records.sort(key=lambda item: item["id"])
+        return self._paginate_records(records, limit, offset)
 
     def list_record_metadata(
         self,
@@ -476,33 +569,35 @@ class Vault:
         Metadata listing avoids loading task bodies into context-heavy paths;
         use ``limit`` and ``offset`` when a presentation layer needs a page.
         """
-        with self.locked():
-            self._recover_locked()
-            with self.diagnostics._connect() as connection:
-                deleted = {row[0] for row in connection.execute("SELECT id FROM tombstones")}
-            records = []
-            seen = set()
-            for relative in self._record_paths(record_type):
+        deleted = self._read_tombstones()
+        records = []
+        seen = set()
+        for relative in self._record_paths(record_type):
+            try:
                 record = self._read_metadata_relative(relative)
-                if record["id"] in deleted:
+            except DiagnosticError as error:
+                if error.code == "SOURCE_CHANGED" and not (self.home / relative).exists():
                     continue
-                if record["id"] in seen:
-                    raise DiagnosticError("RECORD_INVALID", "Duplicate record identity.")
-                seen.add(record["id"])
-                if record["type"] != record_type:
-                    continue
-                if project_id is not None and record.get("project_id") != project_id:
-                    continue
-                if scope is not None and record.get("scope") != scope:
-                    continue
-                records.append(record)
-            records.sort(key=lambda item: item["id"])
-            return self._paginate_records(records, limit, offset)
+                raise
+            if record["id"] in deleted:
+                continue
+            if record["id"] in seen:
+                raise DiagnosticError("RECORD_INVALID", "Duplicate record identity.")
+            seen.add(record["id"])
+            if record["type"] != record_type:
+                continue
+            if project_id is not None and record.get("project_id") != project_id:
+                continue
+            if scope is not None and record.get("scope") != scope:
+                continue
+            records.append(record)
+        records.sort(key=lambda item: item["id"])
+        return self._paginate_records(records, limit, offset)
 
     def _apply_change(self, change: dict) -> None:
         target = self.target(change["path"])
         if change["after"] is None:
-            target.unlink(missing_ok=True)
+            _retry_sharing_violation(lambda: target.unlink(missing_ok=True), attempts=8)
             return
         target.parent.mkdir(parents=True, exist_ok=True)
         staging = self.home / "runtime" / "staging"
@@ -513,7 +608,7 @@ class Vault:
                 stream.write(change["after"].encode("utf-8"))
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temporary, target)
+            _retry_sharing_violation(lambda: os.replace(temporary, target), attempts=8)
         finally:
             temporary.unlink(missing_ok=True)
 
