@@ -40,6 +40,7 @@ from sqlalchemy import text
 
 
 INDEXABLE_SUFFIXES = {".md", ".markdown"}
+MANIFEST_TABLE = "memweave_file_manifest"
 
 
 class BasicMemoryEngine:
@@ -114,6 +115,17 @@ class BasicMemoryEngine:
         )
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
+            # The manifest is MemWeave-owned derived state.  It lets startup
+            # compare a file's (mtime_ns, size) once and skip both hashing and a
+            # Basic Memory entity lookup when nothing changed.  Keeping it in
+            # the same SQLite file ties its lifetime to the index: deleting or
+            # replacing the index also removes the manifest, so the next start
+            # performs a full rebuild instead of trusting orphaned metadata.
+            await connection.execute(text(
+                f"CREATE TABLE IF NOT EXISTS {MANIFEST_TABLE} ("
+                "path TEXT PRIMARY KEY, mtime_ns INTEGER NOT NULL, "
+                "size INTEGER NOT NULL, checksum TEXT NOT NULL)"
+            ))
             await connection.execute(CREATE_SEARCH_INDEX)
             await connection.execute(CREATE_SQLITE_SEARCH_VECTOR_CHUNKS)
             await connection.execute(CREATE_SQLITE_SEARCH_VECTOR_CHUNKS_PROJECT_ENTITY)
@@ -223,16 +235,65 @@ class BasicMemoryEngine:
     def _checksum(path: Path) -> str:
         return sha256(path.read_bytes()).hexdigest()
 
+    @staticmethod
+    def _signature(path: Path) -> tuple[int, int]:
+        """Return the cheap change signature used by the incremental manifest."""
+        stat = path.stat()
+        return stat.st_mtime_ns, stat.st_size
+
+    async def _load_manifest(self) -> dict[str, tuple[int, int, str]]:
+        """Load all path signatures in one query instead of one query per file."""
+        async with db.scoped_session(self.session_maker) as session:
+            rows = (await session.execute(text(
+                f"SELECT path, mtime_ns, size, checksum FROM {MANIFEST_TABLE}"
+            ))).fetchall()
+        return {
+            row[0]: (int(row[1]), int(row[2]), str(row[3]))
+            for row in rows
+        }
+
+    async def _remember(self, relative: str, signature: tuple[int, int], checksum: str) -> None:
+        """Persist a successfully indexed file signature.
+
+        Call this only after the derived entity/search write succeeded.  A
+        failed index therefore leaves the previous signature in place, so the
+        next start retries the file instead of treating a stale row as current.
+        """
+        async with db.scoped_session(self.session_maker) as session:
+            await session.execute(text(
+                f"INSERT INTO {MANIFEST_TABLE}(path, mtime_ns, size, checksum) "
+                "VALUES(:path, :mtime_ns, :size, :checksum) "
+                "ON CONFLICT(path) DO UPDATE SET "
+                "mtime_ns = excluded.mtime_ns, size = excluded.size, "
+                "checksum = excluded.checksum"
+            ), {
+                "path": relative,
+                "mtime_ns": signature[0],
+                "size": signature[1],
+                "checksum": checksum,
+            })
+
+    async def _forget(self, relative: str) -> None:
+        async with db.scoped_session(self.session_maker) as session:
+            await session.execute(
+                text(f"DELETE FROM {MANIFEST_TABLE} WHERE path = :path"),
+                {"path": relative},
+            )
+
     async def index_markdown_file(self, relative_path: str | Path) -> dict[str, Any]:
         """Index one existing Markdown record through Basic Memory's entity/search services."""
         runtime = self._require_runtime()
         relative, absolute = self._resolve_index_path(relative_path)
+        signature = self._signature(absolute)
         checksum = self._checksum(absolute)
         async with db.scoped_session(self.session_maker) as session:
             existing = await runtime.entity_repository.get_by_file_path(
                 session, relative, load_relations=False
             )
         if existing is not None and existing.checksum == checksum:
+            # Direct callers (Hook/UI mutations) still reach this path; update
+            # the manifest so the next vault scan can skip the file.
+            await self._remember(relative, signature, checksum)
             return {
                 "path": relative,
                 "title": existing.title,
@@ -247,6 +308,7 @@ class BasicMemoryEngine:
             entity = await runtime.entity_repository.update(
                 session, entity.id, {"checksum": checksum}
             )
+        await self._remember(relative, signature, checksum)
         return {
             "path": relative,
             "title": entity.title,
@@ -268,16 +330,30 @@ class BasicMemoryEngine:
         await runtime.search_service.handle_delete(entity)
         async with db.scoped_session(self.session_maker) as session:
             await runtime.entity_repository.delete_by_file_path(session, relative)
+        await self._forget(relative)
         return True
 
     async def index_vault(self) -> dict[str, Any]:
         """Incrementally index Markdown records and remove deleted paths from the index."""
         runtime = self._require_runtime()
         current_paths = self._markdown_paths()
+        manifest = await self._load_manifest()
         indexed = []
         failed = []
+        skipped = 0
         for relative in current_paths:
             try:
+                signature = self._signature(self.vault / relative)
+                cached = manifest.get(relative)
+                if cached is not None and cached[:2] == signature:
+                    # Nothing changed since the last successful index.  This is
+                    # the steady-state path: one stat per file, no Markdown read,
+                    # no checksum and no per-file SQLite query.
+                    indexed.append({
+                        "path": relative, "unchanged": True, "skipped": True,
+                    })
+                    skipped += 1
+                    continue
                 indexed.append(await self.index_markdown_file(relative))
             except Exception as error:  # Keep one malformed record from blocking the vault.
                 failed.append({"path": relative, "error": str(error)})
@@ -294,9 +370,15 @@ class BasicMemoryEngine:
                 # A source that vanished between discovery and deletion is already
                 # outside the vault. Unexpected index failures are surfaced below.
                 raise
+        # Entity deletion and manifest cleanup are separate concerns: a file can
+        # disappear before it was ever projected into an entity, while a stale
+        # manifest row still exists from an interrupted run.
+        for relative in sorted(set(manifest) - set(current_paths)):
+            await self._forget(relative)
         return {
             "total": len(current_paths),
             "indexed": len(indexed),
+            "skipped": skipped,
             "removed": len(removed),
             "failed": failed,
         }
@@ -319,6 +401,7 @@ class BasicMemoryEngine:
                 await session.execute(table.delete())
             await session.execute(text("DELETE FROM search_vector_chunks"))
             await session.execute(text("DELETE FROM search_index"))
+            await session.execute(text(f"DELETE FROM {MANIFEST_TABLE}"))
         return await self.index_vault()
 
     async def write_note(
@@ -340,6 +423,15 @@ class BasicMemoryEngine:
         # Basic Memory's public write service publishes the Markdown graph but
         # leaves search projection to its caller. The fused runtime must do it here.
         await runtime.search_service.index_entity(entity)
+        file_path = Path(entity.file_path)
+        if file_path.is_absolute():
+            file_path = file_path.relative_to(self.vault)
+        absolute = self.vault / file_path
+        await self._remember(
+            file_path.as_posix(),
+            self._signature(absolute),
+            self._checksum(absolute),
+        )
         return {
             "id": entity.id,
             "title": entity.title,

@@ -405,7 +405,40 @@ class Vault:
                     value.update(chunk)
             return value.hexdigest()
 
-    def list_records(self, record_type: str, project_id: str | None = None, scope: str | None = None) -> list[dict]:
+    @staticmethod
+    def _paginate_records(records: list[dict], limit: int | None, offset: int) -> list[dict]:
+        """Apply an explicit page boundary without silently dropping records.
+
+        Record listing is used by migrations, health checks, and aggregate
+        counters, so an implicit cap would make authoritative operations act
+        on an incomplete vault.  Callers that serve bounded UI or MCP output
+        can opt into pagination while the default remains lossless.
+        """
+        if limit is not None and (type(limit) is not int or limit < 0):
+            raise DiagnosticError("RECORD_INVALID", "limit must be a non-negative integer or null.")
+        if type(offset) is not int or offset < 0:
+            raise DiagnosticError("RECORD_INVALID", "offset must be a non-negative integer.")
+        if limit is None:
+            return records[offset:]
+        return records[offset:offset + limit]
+
+    def list_records(
+        self,
+        record_type: str,
+        project_id: str | None = None,
+        scope: str | None = None,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[dict]:
+        """List matching records by id without silently truncating the vault.
+
+        The default is intentionally lossless because migrations, recovery and
+        aggregate counters must not operate on a partial set.  Presentation or
+        MCP callers that need a bounded response should pass ``limit`` and
+        ``offset`` explicitly.  This method still reads every matching body; a
+        future SQLite metadata projection can move the page boundary into SQL.
+        """
         with self.locked():
             self._recover_locked()
             with self.diagnostics._connect() as connection:
@@ -427,12 +460,22 @@ class Vault:
                     continue
                 records.append(record)
             records.sort(key=lambda item: item["id"])
-            return records[:1000]
+            return self._paginate_records(records, limit, offset)
 
     def list_record_metadata(
-        self, record_type: str, project_id: str | None = None, scope: str | None = None
+        self,
+        record_type: str,
+        project_id: str | None = None,
+        scope: str | None = None,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[dict]:
-        """List matching frontmatter without loading task bodies into the context path."""
+        """List matching frontmatter without silently truncating the vault.
+
+        Metadata listing avoids loading task bodies into context-heavy paths;
+        use ``limit`` and ``offset`` when a presentation layer needs a page.
+        """
         with self.locked():
             self._recover_locked()
             with self.diagnostics._connect() as connection:
@@ -454,7 +497,7 @@ class Vault:
                     continue
                 records.append(record)
             records.sort(key=lambda item: item["id"])
-            return records[:4000]
+            return self._paginate_records(records, limit, offset)
 
     def _apply_change(self, change: dict) -> None:
         target = self.target(change["path"])

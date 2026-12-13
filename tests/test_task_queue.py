@@ -1,4 +1,3 @@
-import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -7,7 +6,7 @@ from unittest.mock import patch
 
 from memweave.diagnostics import DiagnosticError
 from memweave.services import Service
-from memweave.storage import Vault, encode_record, now
+from memweave.storage import Vault
 
 
 class TaskQueueTests(unittest.TestCase):
@@ -458,7 +457,7 @@ class TaskQueueTests(unittest.TestCase):
             task_id=side["id"],
         )
         self.assertEqual(side_resume["state"], "ready")
-        side_checkpoint = self.call(
+        self.call(
             "task_checkpoint", task_id=side["id"], expected_revision=side["revision"],
             expected_etag=side["etag"], progress="侧任务处理中",
             next_step="完成侧任务", operation_id="side-checkpoint",

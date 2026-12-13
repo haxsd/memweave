@@ -737,7 +737,7 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
                     {"kind": "url", "reference": "https://example.test/doc", "hash": "hash1",
                      "observed_at": "2026-11-08"},
                 ])
-                corrected = await call(
+                await call(
                     "memory_update", memory_id=memory["id"], expected_revision=memory["revision"],
                     expected_etag=memory["etag"], title="Evidence rule",
                     body="Updated wording.", evidence=["file|src/memweave/services.py"],

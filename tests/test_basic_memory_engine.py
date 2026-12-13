@@ -33,3 +33,33 @@ class BasicMemoryEngineTests(unittest.IsolatedAsyncioTestCase):
         context = await self.engine.context(note["permalink"])
         self.assertGreaterEqual(len(context.results), 1)
         self.assertEqual(context.results[0].primary_result.file_path, note["file_path"])
+
+    async def test_incremental_index_skips_unchanged_files_and_retries_changed_ones(self):
+        first = await self.engine.write_note(
+            "Stable rule", "This note should be skipped on the next scan.",
+            directory="notes", note_type="decision",
+        )
+        second = await self.engine.write_note(
+            "Other rule", "A second note makes the skip count observable.",
+            directory="notes", note_type="decision",
+        )
+
+        initial = await self.engine.index_vault()
+        self.assertEqual(initial["skipped"], 2)
+        self.assertEqual(initial["failed"], [])
+
+        repeated = await self.engine.index_vault()
+        self.assertEqual(repeated["skipped"], 2)
+
+        changed_path = self.engine.vault / first["file_path"]
+        changed_path.write_text(
+            changed_path.read_text(encoding="utf-8") + "\nChanged body.\n",
+            encoding="utf-8",
+        )
+        changed = await self.engine.index_vault()
+        self.assertEqual(changed["skipped"], 1)
+        self.assertEqual(changed["failed"], [])
+        self.assertEqual(changed["total"], 2)
+
+        # The unchanged file keeps its manifest row and is not re-parsed.
+        self.assertTrue((self.engine.vault / second["file_path"]).is_file())

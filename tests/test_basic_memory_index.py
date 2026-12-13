@@ -80,6 +80,23 @@ class BasicMemoryIndexTests(unittest.TestCase):
         )["items"]
         self.assertEqual([item["id"] for item in hits], [memory["id"]])
 
+    def test_restart_reuses_manifest_and_skips_unchanged_markdown(self):
+        memory = self.service.memory_write(
+            "Manifest restart boundary",
+            "A restarted process should not re-read unchanged Markdown bodies.",
+            [{"type": "host", "reference": "test"}],
+            "manifest-restart",
+            project_id=self.project["id"],
+            status="active",
+        )
+        self.service.close()
+        with Service(self.home) as restarted:
+            result = restarted.index.last_result
+            self.assertEqual(result["total"], result["skipped"])
+            self.assertEqual(result["failed"], [])
+            hits = restarted.memory_search(self.project["id"], "unchanged Markdown")
+            self.assertEqual([item["id"] for item in hits["items"]], [memory["id"]])
+
 
 if __name__ == "__main__":
     unittest.main()

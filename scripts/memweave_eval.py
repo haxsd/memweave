@@ -51,7 +51,7 @@ import tempfile
 import time
 import traceback
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -3357,7 +3357,7 @@ def run_scenario_once(scenario: Scenario, base_dir: Path) -> dict:
 
 
 def run_scenario(scenario: Scenario, run_dir: Path, repeat: int = 1) -> dict:
-    first = run_scenario_once(scenario, run_dir / f"repeat-1")
+    first = run_scenario_once(scenario, run_dir / "repeat-1")
     if repeat <= 1:
         return first
     matches = True

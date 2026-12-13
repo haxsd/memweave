@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from memweave.diagnostics import DiagnosticError
 from memweave.services import Service
@@ -220,6 +221,24 @@ class ServiceTests(unittest.TestCase):
         project_removed = self.call("status", project_id=self.project)
         self.assertEqual(project_removed["project"]["architecture"]["total"], 0)
         self.assertEqual(project_removed["project"]["architecture"]["stale"], 0)
+
+    def test_status_aggregates_frontmatter_without_reading_record_bodies(self):
+        self.call(
+            "task_open", project_id=self.project, title="状态热路径", goal="避免全量正文读取",
+            acceptance=["只读 frontmatter"], operation_id="status-metadata-task",
+        )
+        self.call(
+            "memory_write", project_id=self.project, scope="project", title="元数据知识",
+            body="正文不应被状态查询读取", sources=[{"type": "user", "reference": "输入"}],
+            status="active", operation_id="status-metadata-memory",
+        )
+        with patch.object(
+            self.service.vault, "list_records",
+            side_effect=AssertionError("status must not load record bodies"),
+        ):
+            status = self.call("status")
+        self.assertEqual(status["knowledge"]["total"], 1)
+        self.assertEqual(status["task_queue"]["current"], 1)
 
     def test_retry_registration_and_version_conflict(self):
         retry = self.call("project_register", root=str(self.root), name="示例", operation_id="p")

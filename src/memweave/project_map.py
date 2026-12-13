@@ -460,11 +460,23 @@ class ProjectMap:
             "expected_etag": expected_etag,
         }, build)
 
-    def architecture_status(self, project_id: str) -> dict:
+    def architecture_status(self, project_id: str, records: list[dict] | None = None) -> dict:
+        """Summarize architecture freshness from frontmatter plus live sources.
+
+        ``Service.status`` already loaded architecture frontmatter for its own
+        totals.  Accepting that list avoids a second full vault scan and, more
+        importantly, avoids loading record bodies that freshness never uses.
+        """
         root = self._root(project_id)
         files, scan = self._snapshot(project_id)
         live_hashes = {}
-        records = self.vault.list_records("architecture", project_id, "project")
+        if records is None:
+            records = self.vault.list_record_metadata("architecture", project_id, "project")
+        else:
+            records = [
+                record for record in records
+                if record.get("project_id") == project_id and record.get("scope") == "project"
+            ]
         stale_ids = []
         for record in records:
             for source in record.get("sources", []):

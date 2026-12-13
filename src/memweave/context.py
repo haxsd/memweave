@@ -479,7 +479,9 @@ def build_context(
             item for item in service.vault.list_records("memory", scope="user")
             if item.get("status") == "active"
         ]
-        order = lambda item: (item.get("updated_at", ""), item["id"])
+        def order(item):
+            return item.get("updated_at", ""), item["id"]
+
         preferences = sorted(
             (item for item in user_records if item.get("kind") == "preference"),
             key=order, reverse=True,

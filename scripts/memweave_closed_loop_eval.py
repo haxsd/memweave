@@ -45,7 +45,6 @@ from memweave_agent_eval import (  # noqa: E402
     now_iso,
     now_run_id,
     run_setup,
-    trace_summary,
 )
 
 DEFAULT_WORK_ROOT = SCRIPT_DIR.parent / "work" / "closed-loop-eval"

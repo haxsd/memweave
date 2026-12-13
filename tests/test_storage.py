@@ -111,6 +111,54 @@ class VaultTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in restarted.list_records("memory")], ["memory_one"])
         self.assertEqual(restarted.recovery_status()["items"], [])
 
+    def test_record_listing_is_lossless_and_supports_explicit_paging(self):
+        records = [
+            self.record(record_id=f"memory_{index:04d}", body=f"body-{index}")
+            for index in range(1001)
+        ]
+        paths = [f"knowledge/{record['id']}.md" for record in records]
+        by_path = dict(zip(paths, records))
+        with patch.object(self.vault, "_record_paths", return_value=paths), patch.object(
+            self.vault, "_read_relative", side_effect=lambda path: {
+                **by_path[path], "path": path, "etag": f"etag-{by_path[path]['id']}"
+            }
+        ):
+            listed = self.vault.list_records("memory")
+            page = self.vault.list_records("memory", limit=25, offset=100)
+        self.assertEqual(len(listed), 1001)
+        self.assertEqual(listed[0]["id"], "memory_0000")
+        self.assertEqual(listed[-1]["id"], "memory_1000")
+        self.assertEqual(
+            [item["id"] for item in page],
+            [f"memory_{index:04d}" for index in range(100, 125)],
+        )
+
+    def test_metadata_listing_is_lossless_and_rejects_invalid_page_bounds(self):
+        records = [
+            self.record(record_id=f"memory_{index:04d}", body=f"body-{index}")
+            for index in range(1001)
+        ]
+        paths = [f"knowledge/{record['id']}.md" for record in records]
+        by_path = dict(zip(paths, records))
+        with patch.object(self.vault, "_record_paths", return_value=paths), patch.object(
+            self.vault, "_read_metadata_relative", side_effect=lambda path: {
+                key: value for key, value in {
+                    **by_path[path], "path": path
+                }.items() if key != "body"
+            }
+        ):
+            listed = self.vault.list_record_metadata("memory")
+            page = self.vault.list_record_metadata("memory", limit=10, offset=990)
+            with self.assertRaises(DiagnosticError):
+                self.vault.list_record_metadata("memory", limit=-1)
+            with self.assertRaises(DiagnosticError):
+                self.vault.list_record_metadata("memory", offset=-1)
+        self.assertEqual(len(listed), 1001)
+        self.assertEqual(
+            [item["id"] for item in page],
+            [f"memory_{index:04d}" for index in range(990, 1000)],
+        )
+
     def test_recovery_conflict_preserves_external_content(self):
         self.create()
         old = self.vault.read("memory_one")

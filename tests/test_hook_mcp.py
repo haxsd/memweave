@@ -136,7 +136,7 @@ class HookMcpTests(unittest.IsolatedAsyncioTestCase):
                         "progress": "waiting for cross-client resume",
                         "operation_id": "cross-unit",
                     })).structured_content["data"]
-                    checkpoint = (await client.call_tool("memweave_task_checkpoint", {
+                    await client.call_tool("memweave_task_checkpoint", {
                         "task_id": task["id"],
                         "expected_revision": task["revision"],
                         "expected_etag": task["etag"],
@@ -144,7 +144,7 @@ class HookMcpTests(unittest.IsolatedAsyncioTestCase):
                         "progress": "Work remains in progress.",
                         "next_step": "CROSS_CLIENT_NEXT_STEP",
                         "operation_id": "cross-checkpoint",
-                    })).structured_content["data"]
+                    })
 
                     await hook(
                         "codex",

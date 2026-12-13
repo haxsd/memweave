@@ -875,11 +875,17 @@ class Service:
             "pending_review": task_counts["pending_review"],
             "archived": task_counts["archived"],
         }
-        memories = self.vault.list_records("memory")
+        # Status only aggregates fields already present in frontmatter.  Reading
+        # every Markdown body here made a read-only poll scale with the size of
+        # the knowledge base without adding information.
+        memories = self.vault.list_record_metadata("memory")
         output["knowledge"] = self._knowledge_counts(memories)
-        output["knowledge_loop"] = self.knowledge_loop_health(project_id)
-        architectures = self.vault.list_records("architecture")
-        projects = self.vault.list_records("project")
+        phases = self.vault.list_record_metadata("phase")
+        output["knowledge_loop"] = self.knowledge_loop_health(
+            project_id, memories=memories, tasks=tasks, phases=phases,
+        )
+        architectures = self.vault.list_record_metadata("architecture")
+        projects = self.vault.list_record_metadata("project")
         output["architecture"] = self._architecture_counts(architectures, projects)
         output["search_index"] = {
             "backend": "basic-memory-sqlite-fts5",
@@ -964,19 +970,44 @@ class Service:
             ),
         }
 
-    def knowledge_loop_health(self, project_id=None):
+    def knowledge_loop_health(
+        self, project_id=None, *, memories=None, tasks=None, phases=None, projects=None,
+    ):
         """Return bounded, read-only evidence about the long-term memory loop.
 
         The report separates canonical Markdown state from derived runtime
         telemetry. ``zero_recall`` only means no injection was recorded since
         tracking began; it is not proof that older knowledge was never useful.
+
+        ``status`` already reads the same frontmatter for its aggregate counts.
+        Callers may pass those unfiltered lists to avoid scanning the vault
+        again; this method applies the project filter itself.
         """
         project = self._project(project_id) if project_id is not None else None
-        memories = self.vault.list_records("memory", project_id=project_id)
-        tasks = self.vault.list_records("task", project_id=project_id)
-        phases = self.vault.list_records("phase", project_id=project_id)
-        projects = {item["id"]: item for item in self.vault.list_records("project")}
-        task_ids = {item["id"] for item in self.vault.list_records("task")}
+        memories = (
+            self.vault.list_record_metadata("memory", project_id=project_id)
+            if memories is None else memories
+        )
+        tasks = (
+            self.vault.list_record_metadata("task", project_id=project_id)
+            if tasks is None else tasks
+        )
+        phases = (
+            self.vault.list_record_metadata("phase", project_id=project_id)
+            if phases is None else phases
+        )
+        projects = (
+            self.vault.list_record_metadata("project")
+            if projects is None else projects
+        )
+        # Task-source validation must see task IDs from every project even when
+        # the report itself is scoped to one project.
+        task_ids = {item["id"] for item in tasks}
+        if project_id is not None:
+            memories = [item for item in memories if item.get("project_id") == project_id]
+            tasks = [item for item in tasks if item.get("project_id") == project_id]
+            phases = [item for item in phases if item.get("project_id") == project_id]
+        projects = {item["id"]: item for item in projects}
         injections = self.vault.diagnostics.knowledge_injections(project_id)
         injection_map = {
             item["memory_id"]: item for item in injections.get("items", [])
@@ -1146,7 +1177,7 @@ class Service:
         for project in projects:
             known_projects.add(project["id"])
             try:
-                summary = mapper.architecture_status(project["id"])
+                summary = mapper.architecture_status(project["id"], records=architectures)
             except DiagnosticError as error:
                 project_errors.append({"project_id": project["id"], "error": error.code})
                 unverified_ids.update(
@@ -2690,7 +2721,7 @@ class Service:
                     if script_fallback else "basic_memory_sqlite_fts5"
                 ),
                 "query_limit": limit,
-                "record_limit": 1000,
+                "record_scope": "all_matching_records",
             },
         }
 
