@@ -24,7 +24,7 @@ MemWeave 是已有编程 Agent 的本地连续工作层。它把任务目标、�
 
 MemWeave 推荐由已有 Agent 安装：Agent 可以先检查操作系统、Python、已安装的 MCP 客户端和现有配置，再选择对应路径，避免用户手工找配置文件。
 
-> **注意**：PyPI 上的 `memweave` 是另一个项目，不是本仓库的发布包。本项目的官方 PyPI 发行包名是 **`memweave-mcp`**（Python 导入名与命令行仍为 `memweave`）；不要把 `pip install memweave` 当作 MemWeave 的安装命令。
+> **注意**：本项目通过 GitHub Releases 与源码仓库分发，不发布到 PyPI。PyPI 上的 `memweave` 是另一个不相关的项目，不要执行 `pip install memweave`。
 
 把仓库链接、目标项目绝对路径和正在使用的客户端交给 Agent，并让它从 [AGENT_INSTALL.md](AGENT_INSTALL.md) 开始。可以直接复制：
 
@@ -38,16 +38,16 @@ Agent 会先做只读盘点，再运行 `scripts/bootstrap.py --dry-run`；只�
 
 ## 快速开始
 
-要求 Python 3.12+。已发布版本可以用 `uvx` 或 `pipx` 一键接入，不需要克隆仓库；开发版与 GitHub Release 仍从完整源码执行下面的 bootstrap 命令。
+要求 Python 3.12+。可以直接安装 GitHub Release 提供的 Wheel（无需克隆仓库），或用 pipx 从 GitHub 标签安装；开发版仍从完整源码执行下面的 bootstrap 命令。
 
 ```powershell
-# 不安装、直接运行一次受管接入（包名是 memweave-mcp，命令仍是 memweave）
-uvx --from memweave-mcp memweave setup --client claude-code --root 'D:\my-project'
-
-# 或常驻安装后反复使用
-pipx install memweave-mcp
+# 方式一：直接安装 GitHub Release 的 Wheel（无需克隆仓库）
+pip install https://github.com/haxsd/memweave/releases/download/v0.4.0/memweave_mcp-0.4.0-py3-none-any.whl
 memweave setup --client claude-code --root 'D:\my-project'
 memweave check --client claude-code --root 'D:\my-project' --probe
+
+# 方式二：用 pipx 从 GitHub 标签独立安装
+pipx install git+https://github.com/haxsd/memweave.git@v0.4.0
 ```
 
 `--client` 支持 `codex`、`cursor`、`devin` 和 `claude-code`。受管安装会写入对应客户端的项目级配置与启动通道，并在 `check` 时报告还需要用户重载或手工确认的部分。
@@ -99,7 +99,7 @@ MemWeave 只有两层产品语义：任务工作记忆（目标、验收、检�
 
 ## 项目状态
 
-`0.4.0` 已发布，支持通过 PyPI 包 `memweave-mcp` 一键接入或从本仓库源码安装。底层采用 MIT 许可与纯标准库 `sqlite3` WAL+FTS5 检索索引，CI 在每次 push 和 pull request 上运行 Linux 与 Windows 双平台 ruff 静态检查及完整 unittest。
+`0.4.0` 已在 [GitHub Releases](https://github.com/haxsd/memweave/releases) 发布，支持直接安装 Release Wheel 或从本仓库源码接入。底层采用 MIT 许可与纯标准库 `sqlite3` WAL+FTS5 检索索引，CI 在每次 push 和 pull request 上运行 Linux 与 Windows 双平台 ruff 静态检查及完整 unittest。
 
 ## 文档
 

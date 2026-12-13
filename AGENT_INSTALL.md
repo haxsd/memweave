@@ -2,7 +2,7 @@
 
 > 用户把仓库链接交给你并要求安装时，按本文实际完成接入；用户只是询问产品时，不要自动安装。
 
-> PyPI 上的 `memweave` 属于另一个项目。本项目的官方发行包名是 **`memweave-mcp`**（Python 导入名与命令仍为 `memweave`），可以用 `uvx --from memweave-mcp memweave ...` 临时运行或 `pipx install memweave-mcp` 常驻安装；也可用本仓库源码或官方 GitHub Release。不要执行 `pip install memweave`。
+> 本项目通过 GitHub Releases 与源码仓库分发，不发布到 PyPI。PyPI 上的 `memweave` 属于另一个不相关的项目，不要执行 `pip install memweave`。需要免克隆安装时，可直接安装官方 GitHub Release 的 `.whl`，或使用 `pipx install git+https://github.com/haxsd/memweave.git@v0.4.0`。
 
 MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 `--home`，并且从同一个项目绝对路径恢复同一项目身份。仓库：https://github.com/haxsd/memweave
 
@@ -32,7 +32,7 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 
 ## 1. 选择安装路径
 
-- **优先使用已有客户端受管安装**：Codex、Cursor、Devin、Claude Code 支持 `setup --client ...`（通过 `uvx --from memweave-mcp memweave` 或 `pipx` 安装的 `memweave` 命令，或源码里的 `scripts/bootstrap.py`）。
+- **优先使用已有客户端受管安装**：Codex、Cursor、Devin、Claude Code 支持 `setup --client ...`（通过从 GitHub Release Wheel 或源码安装的 `memweave` 命令，或克隆仓库里的 `scripts/bootstrap.py`）。
 - **其他 stdio MCP 客户端**：使用 `config --client generic`，由用户或 Agent 手动合并配置，并安装 Skill 和 always-on Rule/首轮指令。
 - **同一个文件夹跨客户端共享**：显式传入同一个绝对 `--home`；不要为每个客户端建独立记忆库。
 - **linked worktree**：同一 Git common directory 的 worktree 复用主 checkout 的项目身份；不同 clone 分别登记。
@@ -55,7 +55,7 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 & '<Python 3.12+ 绝对路径>' scripts/bootstrap.py --client codex --root 'D:\my-project' --dry-run --json
 ```
 
-把 `--client` 换成 `cursor`、`devin` 或 `claude-code`。用已安装的发行包时，把 `& '<Python 3.12+ 绝对路径>' scripts/bootstrap.py` 换成 `uvx --from memweave-mcp memweave`（或已 `pipx install memweave-mcp` 后的 `memweave`）。需要共享记忆库时显式传入：
+把 `--client` 换成 `cursor`、`devin` 或 `claude-code`。已通过 GitHub Release Wheel 或 `pipx` 安装 `memweave` 命令时，可直接运行 `memweave setup --client <client> --root 'D:\my-project' --json`。需要共享记忆库时显式传入：
 
 ```powershell
 & '<Python 3.12+ 绝对路径>' scripts/bootstrap.py --client cursor --root 'D:\my-project' --home 'C:\Users\<user>\.memweave' --dry-run --json
@@ -87,7 +87,7 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 
 `mcpServers.memweave` 合入客户端配置，并把 `src/memweave/skills/memweave-continuity/SKILL.md` 复制到客户端支持的技能目录。还必须安装一条 always-on Rule、受管 `AGENTS.md`/`CLAUDE.md` 块或等价首轮宿主指令，要求首个项目动作调用 `workspace_prepare`。
 
-用发行包时等价于 `uvx --from memweave-mcp memweave init ...` 与 `uvx --from memweave-mcp memweave config --client generic ...`（`pipx` 安装后直接写 `memweave`）。
+已通过 GitHub Release Wheel 或 `pipx` 安装 `memweave` 命令时，可直接运行 `memweave init ...` 与 `memweave config --client generic ...`。
 
 ## 5. 检查与交付
 
@@ -131,6 +131,6 @@ ZIP 不包含派生索引、锁、日志或备份目录；默认拒绝覆盖，�
 
 ## 7. 更新
 
-更新源码后重新运行 bootstrap 或执行 `pip install .`，再运行 `setup`；用发行包时升级 `pipx upgrade memweave-mcp`（或让 `uvx` 重新取包）后重跑 `setup`。保留原记忆库和自定义内容；更新 Hook 定义后重新完成宿主信任。不要自动切换分支、丢弃本地修改或升级到用户未指定的版本。
+更新源码后重新运行 bootstrap 或执行 `pip install .`，再运行 `setup`；通过 GitHub Release 安装的可用新版本 `.whl` 执行 `pip install --upgrade`（或 `pipx install --force git+https://github.com/haxsd/memweave.git@<tag>`）后重跑 `setup`。保留原记忆库和自定义内容；更新 Hook 定义后重新完成宿主信任。不要自动切换分支、丢弃本地修改或升级到用户未指定的版本。
 
 详细逐项操作见本文前面的通用路径和 bootstrap 命令；产品介绍见 [README](README.md)，设计与运行说明见 [产品导览](docs/product-guide.html)。
