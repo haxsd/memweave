@@ -601,7 +601,7 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
             markdown_files = list((self.home / "knowledge").glob("*.md"))
             self.assertEqual(len(markdown_files), 1)
             original = markdown_files[0].read_bytes()
-            shutil.rmtree(self.home / "index" / "basic-memory")
+            shutil.rmtree(self.home / "index" / "search")
 
             async with self.client() as client:
                 prepared = await client.call_tool("memweave_workspace_prepare", {
@@ -614,7 +614,7 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(restored.is_error, str(restored.content))
                 data = restored.structured_content["data"]
                 self.assertEqual([item["title"] for item in data["items"]], ["Rebuild boundary"])
-                self.assertEqual(data["coverage"]["strategy"], "basic_memory_sqlite_fts5")
+                self.assertEqual(data["coverage"]["strategy"], "sqlite_fts5")
             self.assertEqual(markdown_files[0].read_bytes(), original)
 
     async def test_graph_write_accepts_flat_source_and_relation_strings(self):

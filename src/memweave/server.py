@@ -545,7 +545,7 @@ def create_server(
     @server.tool(annotations=read_only, structured_output=True)
     def memweave_memory_search(project_id: str | None = None, query: str = "", scope: str = "project",
                               limit: int = 20, status: str = "active") -> dict[str, Any]:
-        """Search Basic Memory FTS; results include current revision, etag and retrieval metadata."""
+        """Search local SQLite FTS5; results include revision, etag and retrieval metadata."""
         return call("memory_search", locals())
 
     @server.tool(annotations=write, structured_output=True)

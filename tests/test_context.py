@@ -135,7 +135,7 @@ class ContextTests(unittest.TestCase):
         self.assertNotIn(continuation["id"], sources)
         self.assertNotIn(f"Memory [{continuation['id']}]", context["text"])
         self.assertFalse(context["memory"]["recent_fallback"])
-        self.assertEqual(context["memory"]["strategy"], "basic_memory_sqlite_fts5")
+        self.assertEqual(context["memory"]["strategy"], "sqlite_fts5")
 
     def test_context_degrades_to_markdown_navigation_without_a_running_index(self):
         task = self.call(
@@ -193,7 +193,7 @@ class ContextTests(unittest.TestCase):
             context = self.call(
                 "context_get", project_id=self.project, query="canonical retrieval", budget=3000
             )
-        self.assertEqual(context["memory"]["strategy"], "basic_memory_sqlite_fts5")
+        self.assertEqual(context["memory"]["strategy"], "sqlite_fts5")
         self.assertIn(memory["id"], {source["id"] for source in context["included_sources"]})
 
     def test_architecture_is_prioritized_before_graph_result_limit(self):

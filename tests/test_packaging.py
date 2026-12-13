@@ -30,7 +30,7 @@ class PackagingBuildTest(unittest.TestCase):
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
             )
 
-            stale = source / "build" / "lib" / "basic_memory" / "stale_probe.py"
+            stale = source / "build" / "lib" / "memweave" / "stale_probe.py"
             stale.parent.mkdir(parents=True)
             stale.write_text("STALE = True\n", encoding="utf-8")
             wheels = Path(temporary) / "wheels"
@@ -57,7 +57,8 @@ class PackagingBuildTest(unittest.TestCase):
             wheel = next(wheels.glob("memweave_mcp-*.whl"))
             with zipfile.ZipFile(wheel) as archive:
                 names = set(archive.namelist())
-                self.assertNotIn("basic_memory/stale_probe.py", names)
+                self.assertNotIn("memweave/stale_probe.py", names)
+                self.assertFalse(any(name.startswith("basic_memory/") for name in names))
                 self.assertIn("memweave/static/index.html", names)
                 self.assertIn("memweave/skills/memweave-continuity/SKILL.md", names)
             self.assertFalse(stale.exists())

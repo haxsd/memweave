@@ -591,7 +591,7 @@ def build_context(
                   reboot=reboot, attention=attention, completion=completion,
                   graph={"coverage": graph["coverage"], "freshness": freshness},
                   memory={
-                      "strategy": "basic_memory_sqlite_fts5",
+                      "strategy": "sqlite_fts5",
                       "available": knowledge_search_available,
                       "query_used": bool(knowledge_query),
                       "query_source": knowledge_query_source,

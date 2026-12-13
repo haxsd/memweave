@@ -5,10 +5,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from basic_memory.repository.script_ngrams import script_run_grams, script_runs
-from basic_memory.utils import generate_permalink
-
-from memweave.basic_memory_index import BasicMemoryIndex
 from memweave.diagnostics import DiagnosticError, result, validate_text
 from memweave.execution import ExecutionClaimStore
 from memweave.storage import (
@@ -19,6 +15,12 @@ from memweave.storage import (
     normalize_evidence,
     now,
     record_evidence,
+)
+from memweave.search_index import (
+    SearchIndex,
+    generate_permalink,
+    script_run_grams,
+    script_runs,
 )
 from memweave.worktrees import primary_worktree_root, same_repository
 
@@ -678,7 +680,7 @@ class Service:
 
     def __init__(self, home: Path):
         self.vault = Vault(home)
-        self.index: BasicMemoryIndex | None = None
+        self.index: SearchIndex | None = None
         self._index_error: str | None = None
         self.execution = ExecutionClaimStore(home)
         self.require_workspace_prepare = False
@@ -693,17 +695,17 @@ class Service:
         return self.status()
 
     def start(self):
-        """Initialize storage and the one Basic Memory index for this process."""
+        """Initialize storage and the one SQLite FTS5 index for this process."""
         self.vault.initialize()
         self._migrate_task_model()
         self._migrate_memory_scope()
         self._migrate_reviewed_candidates()
         if self.index is None:
-            index = BasicMemoryIndex.acquire(self.vault.home)
+            index = SearchIndex.acquire(self.vault.home)
             try:
                 index.start()
             except Exception:
-                BasicMemoryIndex.release(index)
+                SearchIndex.release(index)
                 raise
             self.index = index
         else:
@@ -716,7 +718,7 @@ class Service:
         if self.index is not None:
             index = self.index
             self.index = None
-            BasicMemoryIndex.release(index)
+            SearchIndex.release(index)
 
     def __enter__(self):
         self.start()
@@ -751,7 +753,7 @@ class Service:
         except Exception as error:
             raise DiagnosticError(
                 "INDEX_UNAVAILABLE",
-                "Basic Memory search index could not be rebuilt; inspect its local database.",
+                "MemWeave search index could not be rebuilt; inspect its local database.",
             ) from error
         self._index_error = None
 
@@ -888,7 +890,7 @@ class Service:
         projects = self.vault.list_record_metadata("project")
         output["architecture"] = self._architecture_counts(architectures, projects)
         output["search_index"] = {
-            "backend": "basic-memory-sqlite-fts5",
+            "backend": "sqlite-fts5",
             "state": "active" if self.index is not None and self.index.active else "stopped",
             "last_sync": self.index.last_result if self.index is not None else {},
             "error": self._index_error,
@@ -2717,8 +2719,8 @@ class Service:
             "coverage": {
                 "state": "partial",
                 "strategy": (
-                    "basic_memory_sqlite_fts5+script_gram_fallback"
-                    if script_fallback else "basic_memory_sqlite_fts5"
+                    "sqlite_fts5+script_gram_fallback"
+                    if script_fallback else "sqlite_fts5"
                 ),
                 "query_limit": limit,
                 "record_scope": "all_matching_records",
@@ -2726,7 +2728,7 @@ class Service:
         }
 
     def memory_context(self, permalink, depth=1):
-        """Return Basic Memory's parsed relation and observation context."""
+        """Return the indexed relation and observation context."""
         permalink = text(permalink, "permalink", 500)
         if type(depth) is not int or not 1 <= depth <= 4:
             raise DiagnosticError("RECORD_INVALID", "depth must be between 1 and 4.")

@@ -400,7 +400,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in natural["items"]], [memory["id"]])
         self.assertEqual(
             natural["coverage"]["strategy"],
-            "basic_memory_sqlite_fts5+script_gram_fallback",
+            "sqlite_fts5+script_gram_fallback",
         )
         unrelated = self.call(
             "memory_search",
