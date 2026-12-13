@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from memweave.diagnostics import DiagnosticError
-from memweave.services import (
+from memweave.service_helpers import (
     CONTEXT_BUDGET_DEFAULT,
     CONTEXT_BUDGET_MAX,
     task_lifecycle_status,

@@ -88,6 +88,34 @@ class ServerStartupTests(unittest.TestCase):
         self.assertIn("SERVICES_IMPORTED=False", result.stdout)
 
 
+    def test_service_submodules_import_without_the_service_facade(self):
+        for module in (
+            "memweave.service_helpers",
+            "memweave.service_migrations",
+            "memweave.service_tasks",
+            "memweave.service_knowledge",
+        ):
+            with self.subTest(module=module):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        f"import sys, {module}; "
+                        "print('SERVICES_IMPORTED=' + str('memweave.services' in sys.modules))",
+                    ],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("SERVICES_IMPORTED=False", result.stdout)
+
+    def test_service_facade_stays_bounded(self):
+        facade = ROOT / "src" / "memweave" / "services.py"
+        lines = facade.read_text(encoding="utf-8").splitlines()
+        self.assertLessEqual(len(lines), 750)
+
     def test_unexpected_service_start_failure_surfaces_as_tool_error(self):
         script = (
             "import asyncio, tempfile; from pathlib import Path; from unittest.mock import patch; "
