@@ -8,6 +8,11 @@
 
 MemWeave 是已有编程 Agent 的本地连续工作层。它把任务目标、约束、失败尝试、验证结果和下一步从聊天上下文中独立出来，并把真正可复用的经验沉淀为有范围、有来源的长期知识。
 
+- **受管客户端**：Codex / Cursor / Devin / Claude Code，以及任意支持 stdio MCP 的客户端通用接入。
+- **核心接口**：17 个跨客户端统一的 MCP 工具，由自动化 Token 预算门禁守护。
+- **存储与索引**：本机 Markdown 为权威存储，Python 标准库 `sqlite3` 的 WAL + FTS5 做派生索引，读路径免锁。
+- **体量与许可**：仅 5 个运行依赖，无需模型 API Key，**MIT** 开源。
+
 它不替代任何宿主 Agent，也不启动自己的模型。宿主负责理解、判断和写代码；MemWeave 通过一个常驻 MCP 提供可恢复的工作记忆。客户端只是适配层。
 
 ## 解决什么问题
@@ -52,7 +57,7 @@ pipx install git+https://github.com/haxsd/memweave.git@v0.4.0
 
 `--client` 支持 `codex`、`cursor`、`devin` 和 `claude-code`。受管安装会写入对应客户端的项目级配置与启动通道，并在 `check` 时报告还需要用户重载或手工确认的部分。
 
-从源码安装（开发版、离线或 GitHub Release）：
+从源码安装（开发版或离线环境）：
 
 ```powershell
 & '<Python 3.12+ 绝对路径>' scripts/bootstrap.py --client codex --root 'D:\my-project' --json
@@ -99,7 +104,13 @@ MemWeave 只有两层产品语义：任务工作记忆（目标、验收、检�
 
 ## 项目状态
 
-`0.4.0` 已在 [GitHub Releases](https://github.com/haxsd/memweave/releases) 发布，支持直接安装 Release Wheel 或从本仓库源码接入。底层采用 MIT 许可与纯标准库 `sqlite3` WAL+FTS5 检索索引，CI 在每次 push 和 pull request 上运行 Linux 与 Windows 双平台 ruff 静态检查及完整 unittest。
+`0.4.0` 已在 [GitHub Releases](https://github.com/haxsd/memweave/releases) 发布，支持直接安装 Release Wheel 或从本仓库源码接入。本版本的核心变化：
+
+- 用原生 `sqlite3` WAL + FTS5 替换 6.4 万行 vendored 依赖，运行依赖从 19 个缩减至 5 个。
+- `Vault` 读路径免锁化并加入 Windows 并发读写重试；单文件服务层拆分为无环多模块。
+- 默认 MCP 工具面精简至 17 个，并新增 Token 预算回归门禁。
+- 新增 Claude Code 受管接入与 `memweave export/import` 规范备份恢复闭环。
+- CI 在每次 push 和 pull request 上运行 Linux 与 Windows 双平台 ruff 静态检查及完整 unittest。
 
 ## 文档
 
