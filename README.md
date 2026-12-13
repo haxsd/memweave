@@ -8,7 +8,7 @@
 
 MemWeave 是已有编程 Agent 的本地连续工作层。它把任务目标、约束、失败尝试、验证结果和下一步从聊天上下文中独立出来，并把真正可复用的经验沉淀为有范围、有来源的长期知识。
 
-- **受管客户端**：Codex / Cursor / Devin / Claude Code，以及任意支持 stdio MCP 的客户端通用接入。
+- **受管客户端**：Codex / Cursor / Devin / Claude Code / Antigravity，以及任意支持 stdio MCP 的客户端通用接入。
 - **核心接口**：17 个跨客户端统一的 MCP 工具，由自动化 Token 预算门禁守护。
 - **存储与索引**：本机 Markdown 为权威存储，Python 标准库 `sqlite3` 的 WAL + FTS5 做派生索引，读路径免锁。
 - **体量与许可**：仅 5 个运行依赖，无需模型 API Key，**MIT** 开源。
