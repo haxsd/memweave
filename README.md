@@ -24,7 +24,7 @@ MemWeave 是已有编程 Agent 的本地连续工作层。它把任务目标、�
 
 MemWeave 推荐由已有 Agent 安装：Agent 可以先检查操作系统、Python、已安装的 MCP 客户端和现有配置，再选择对应路径，避免用户手工找配置文件。
 
-> **注意**：PyPI 上的 `memweave` 是另一个项目，不是本仓库的发布包。本项目当前只支持从源码或 GitHub Release 安装；不要把 `pip install memweave` 当作 MemWeave 的安装命令。
+> **注意**：PyPI 上的 `memweave` 是另一个项目，不是本仓库的发布包。本项目的官方 PyPI 发行包名是 **`memweave-mcp`**（Python 导入名与命令行仍为 `memweave`）；不要把 `pip install memweave` 当作 MemWeave 的安装命令。
 
 把仓库链接、目标项目绝对路径和正在使用的客户端交给 Agent，并让它从 [AGENT_INSTALL.md](AGENT_INSTALL.md) 开始。可以直接复制：
 
@@ -36,15 +36,29 @@ Agent 会先做只读盘点，再运行 `scripts/bootstrap.py --dry-run`；只�
 
 手动步骤保留在本文的通用路径和 bootstrap 命令中，作为 Agent 不可用时的 fallback。
 
-## 快速开始（给已经装好 Python 的人）
+## 快速开始
 
-要求 Python 3.12+，从完整源码克隆执行。下面以 Codex 为例；MemWeave 面向任意 stdio MCP 客户端，Cursor/Devin 是受管安装适配，其他客户端使用后文的通用配置。
+要求 Python 3.12+。已发布版本可以用 `uvx` 或 `pipx` 一键接入，不需要克隆仓库；开发版与 GitHub Release 仍从完整源码执行下面的 bootstrap 命令。
+
+```powershell
+# 不安装、直接运行一次受管接入（包名是 memweave-mcp，命令仍是 memweave）
+uvx --from memweave-mcp memweave setup --client claude-code --root 'D:\my-project'
+
+# 或常驻安装后反复使用
+pipx install memweave-mcp
+memweave setup --client claude-code --root 'D:\my-project'
+memweave check --client claude-code --root 'D:\my-project' --probe
+```
+
+`--client` 支持 `codex`、`cursor`、`devin` 和 `claude-code`。受管安装会写入对应客户端的项目级配置与启动通道，并在 `check` 时报告还需要用户重载或手工确认的部分。
+
+从源码安装（开发版、离线或 GitHub Release）：
 
 ```powershell
 & '<Python 3.12+ 绝对路径>' scripts/bootstrap.py --client codex --root 'D:\my-project' --json
 ```
 
-`--client` 支持 `codex`、`cursor` 和 `devin`。脚本复用或创建仓库内 `.venv`，安装当前源码，执行 `setup` 和 `check --probe`；Devin 默认写项目级 `.devin/mcp_config.local.json`，不会默认改用户全局配置。先加 `--dry-run --json` 可以只看计划。
+`scripts/bootstrap.py` 复用或创建仓库内 `.venv`，安装当前源码，执行 `setup` 和 `check --probe`；先加 `--dry-run --json` 可以只看计划。Devin 默认写项目级 `.devin/mcp_config.local.json`，不会默认改用户全局配置。
 
 其他支持 stdio MCP 的客户端使用通用配置：
 
@@ -53,7 +67,7 @@ Agent 会先做只读盘点，再运行 `scripts/bootstrap.py --dry-run`；只�
 & '<MemWeave 克隆>\.venv\Scripts\python.exe' -m memweave config --client generic --home "$HOME\.memweave"
 ```
 
-把输出中的 `mcpServers.memweave` 合入客户端配置，并把 [接续 Skill](src/memweave/skills/memweave-continuity/SKILL.md) 复制到客户端支持的技能目录。还必须安装一条 always-on Rule、受管 `AGENTS.md` 块或等价首轮指令，要求首个项目动作调用 `workspace_prepare`；只连接 MCP 不算完整接入。Codex 由 `setup --client codex` 自动维护 `AGENTS.md` 中的受管块。
+把输出中的 `mcpServers.memweave` 合入客户端配置，并把 [接续 Skill](src/memweave/skills/memweave-continuity/SKILL.md) 复制到客户端支持的技能目录。还必须安装一条 always-on Rule、受管 `AGENTS.md`/`CLAUDE.md` 块或等价首轮指令，要求首个项目动作调用 `workspace_prepare`；只连接 MCP 不算完整接入。Codex 与 Claude Code 由 `setup --client codex|claude-code` 自动维护受管块。
 
 ## 导出与迁移
 

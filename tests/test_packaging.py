@@ -54,9 +54,12 @@ class PackagingBuildTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-            wheel = next(wheels.glob("memweave-*.whl"))
+            wheel = next(wheels.glob("memweave_mcp-*.whl"))
             with zipfile.ZipFile(wheel) as archive:
-                self.assertNotIn("basic_memory/stale_probe.py", archive.namelist())
+                names = set(archive.namelist())
+                self.assertNotIn("basic_memory/stale_probe.py", names)
+                self.assertIn("memweave/static/index.html", names)
+                self.assertIn("memweave/skills/memweave-continuity/SKILL.md", names)
             self.assertFalse(stale.exists())
 
 

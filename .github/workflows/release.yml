@@ -36,7 +36,7 @@ jobs:
           from pathlib import Path
           import zipfile
 
-          wheel = next(Path("dist").glob("memweave-*.whl"))
+          wheel = next(Path("dist").glob("memweave_mcp-*.whl"))
           with zipfile.ZipFile(wheel) as archive:
               names = set(archive.namelist())
           required = {

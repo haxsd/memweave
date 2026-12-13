@@ -2,7 +2,7 @@
 
 > 用户把仓库链接交给你并要求安装时，按本文实际完成接入；用户只是询问产品时，不要自动安装。
 
-> PyPI 上的 `memweave` 属于另一个项目。安装本产品时使用本仓库源码或官方 GitHub Release，不要执行 `pip install memweave`。
+> PyPI 上的 `memweave` 属于另一个项目。本项目的官方发行包名是 **`memweave-mcp`**（Python 导入名与命令仍为 `memweave`），可以用 `uvx --from memweave-mcp memweave ...` 临时运行或 `pipx install memweave-mcp` 常驻安装；也可用本仓库源码或官方 GitHub Release。不要执行 `pip install memweave`。
 
 MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 `--home`，并且从同一个项目绝对路径恢复同一项目身份。仓库：https://github.com/haxsd/memweave
 
@@ -16,7 +16,7 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 2. **包管理器**：`uv`、`pipx`、`pip` 哪些可用；是否需要建独立 `.venv`。
 3. **客户端**：当前实际使用哪个 MCP 客户端；是否装了多个；各自配置在哪里。
 4. **目标项目**：绝对执行根、是否 Git 仓库、是否有未提交改动；不要擅自拆分、移动或提交用户项目。
-5. **现有 MemWeave**：是否已有 `.cursor/`、`.codex/`、`.devin/` 或全局 MemWeave 配置；是否指向另一个记忆库。
+5. **现有 MemWeave**：是否已有 `.cursor/`、`.codex/`、`.devin/`、`.claude/`、`.mcp.json`、`CLAUDE.md` 或全局 MemWeave 配置；是否指向另一个记忆库。
 
 常见位置：
 
@@ -25,13 +25,14 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 | Codex | 项目 `.codex/config.toml`、`.codex/hooks.json`、`.agents/skills/`、受管 `AGENTS.md` 块；全局 `~/.codex/` |
 | Cursor | 项目 `.cursor/mcp.json`、`.cursor/hooks.json`、`.cursor/rules/`、`.cursor/skills/` |
 | Devin Desktop / CLI | 默认项目级 `.devin/mcp_config.local.json`；项目 `.devin/skills/`、`.devin/rules/` |
+| Claude Code | 项目 `.mcp.json`、`CLAUDE.md` 受管块、`.claude/skills/memweave-continuity/`、`.claude/memweave.json`；全局 `~/.claude.json` |
 | 其他 stdio MCP 客户端 | 用户已有的 MCP 配置位置和 Skill/Rule 目录 |
 
 不要要求用户把 GitHub、模型或客户端访问令牌发到聊天中，也不要关闭证书校验。
 
 ## 1. 选择安装路径
 
-- **优先使用已有客户端受管安装**：Codex、Cursor、Devin 支持 `scripts/bootstrap.py --client ...`。
+- **优先使用已有客户端受管安装**：Codex、Cursor、Devin、Claude Code 支持 `setup --client ...`（通过 `uvx --from memweave-mcp memweave` 或 `pipx` 安装的 `memweave` 命令，或源码里的 `scripts/bootstrap.py`）。
 - **其他 stdio MCP 客户端**：使用 `config --client generic`，由用户或 Agent 手动合并配置，并安装 Skill 和 always-on Rule/首轮指令。
 - **同一个文件夹跨客户端共享**：显式传入同一个绝对 `--home`；不要为每个客户端建独立记忆库。
 - **linked worktree**：同一 Git common directory 的 worktree 复用主 checkout 的项目身份；不同 clone 分别登记。
@@ -54,7 +55,7 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 & '<Python 3.12+ 绝对路径>' scripts/bootstrap.py --client codex --root 'D:\my-project' --dry-run --json
 ```
 
-把 `--client` 换成 `cursor` 或 `devin`。需要共享记忆库时显式传入：
+把 `--client` 换成 `cursor`、`devin` 或 `claude-code`。用已安装的发行包时，把 `& '<Python 3.12+ 绝对路径>' scripts/bootstrap.py` 换成 `uvx --from memweave-mcp memweave`（或已 `pipx install memweave-mcp` 后的 `memweave`）。需要共享记忆库时显式传入：
 
 ```powershell
 & '<Python 3.12+ 绝对路径>' scripts/bootstrap.py --client cursor --root 'D:\my-project' --home 'C:\Users\<user>\.memweave' --dry-run --json
@@ -70,6 +71,7 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 - **Cursor**：写入项目 `.cursor/mcp.json`、`.cursor/hooks.json`、Skill 和 always-on Rule。`sessionStart` 是 best-effort，不能替代 Rule；工具可用但启动块缺失时，Rule 要求首轮调用 `workspace_prepare`。
 - **Devin Desktop / CLI**：新安装默认把 MemWeave MCP 写入项目级 `.devin/mcp_config.local.json`，避免跨项目覆盖或默认改写用户级 `%APPDATA%\Devin\mcp_config.json`；项目内同时安装 `.devin/skills`、`.devin/rules` 和安装清单。需要显式共享或用户级入口时可用 `--mcp-scope project|user`；user scope 不会被 `clients doctor --fix` 擅自改写。没有 Hook 意味着没有自动上下文注入或压缩快照，不等于核心能力降级；always-on Rule 仍是必需的启动通道。
 - **generic**：只输出标准 `mcpServers.memweave` 配置，不自动安装 Skill/Rule。必须手动补齐启动通道。
+- **Claude Code**：写入项目 `.mcp.json` 的 `mcpServers.memweave`、`.claude/skills/memweave-continuity/SKILL.md`、安装清单 `.claude/memweave.json` 和 `.claude/.gitignore`，并在根 `CLAUDE.md` 维护受管的首轮 `workspace_prepare` 指令块。已有的 `CLAUDE.md` 正文与其他 MCP 服务器会保留；受管块或 Skill 被人工改过时拒绝覆盖并报告冲突。Claude Code 没有 Hook，`CLAUDE.md` 的 always-on 块是唯一必需启动通道。
 
 遇到冲突、链接逃逸、环境不完整或网络错误时，按实际错误修复；不要删除已有环境、覆盖自定义配置或无限重试。
 
@@ -83,7 +85,9 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 & '<MemWeave 克隆>\.venv\Scripts\python.exe' -m memweave config --client generic --home '<共享记忆库绝对路径>'
 ```
 
-把 `mcpServers.memweave` 合入客户端配置，并把 `src/memweave/skills/memweave-continuity/SKILL.md` 复制到客户端支持的技能目录。还必须安装一条 always-on Rule、受管 `AGENTS.md` 块或等价首轮宿主指令，要求首个项目动作调用 `workspace_prepare`。
+`mcpServers.memweave` 合入客户端配置，并把 `src/memweave/skills/memweave-continuity/SKILL.md` 复制到客户端支持的技能目录。还必须安装一条 always-on Rule、受管 `AGENTS.md`/`CLAUDE.md` 块或等价首轮宿主指令，要求首个项目动作调用 `workspace_prepare`。
+
+用发行包时等价于 `uvx --from memweave-mcp memweave init ...` 与 `uvx --from memweave-mcp memweave config --client generic ...`（`pipx` 安装后直接写 `memweave`）。
 
 ## 5. 检查与交付
 
@@ -98,7 +102,7 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 
 安装完成后：
 
-1. 让用户重载客户端；Cursor/Devin 还需要确认 MCP 已启用。
+1. 让用户重载客户端；Cursor/Devin/Claude Code 还需要确认 MCP 已启用（Claude Code 首次需要批准项目级 `.mcp.json`）。
 2. 检查工具列表里出现 `memweave_*`；不要因为缺少裸名就判断 MCP 未加载。
 3. 在真实项目请求中先读 `memweave_system_status`，再调用 `memweave_workspace_prepare(root=..., intent="inspect")`。
 4. 确认版本、记忆库、项目身份和 22 工具。
@@ -127,6 +131,6 @@ ZIP 不包含派生索引、锁、日志或备份目录；默认拒绝覆盖，�
 
 ## 7. 更新
 
-更新源码后重新运行 bootstrap 或执行 `pip install .`，再运行 `setup`。保留原记忆库和自定义内容；更新 Hook 定义后重新完成宿主信任。不要自动切换分支、丢弃本地修改或升级到用户未指定的版本。
+更新源码后重新运行 bootstrap 或执行 `pip install .`，再运行 `setup`；用发行包时升级 `pipx upgrade memweave-mcp`（或让 `uvx` 重新取包）后重跑 `setup`。保留原记忆库和自定义内容；更新 Hook 定义后重新完成宿主信任。不要自动切换分支、丢弃本地修改或升级到用户未指定的版本。
 
 详细逐项操作见本文前面的通用路径和 bootstrap 命令；产品介绍见 [README](README.md)，设计与运行说明见 [产品导览](docs/product-guide.html)。
