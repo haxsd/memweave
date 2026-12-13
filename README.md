@@ -108,4 +108,4 @@ MemWeave 只有两层产品语义：任务工作记忆（目标、验收、检�
 
 ## 许可证与来源
 
-MemWeave 以 `AGPL-3.0-or-later` 开源。Basic Memory 是源码级 fork/改编，planning-with-files 是行为与 Skill 级改编；固定上游提交、修改范围和许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+MemWeave 以 MIT 许可证开源。检索索引完全使用 Python 标准库 `sqlite3` 的 WAL 与 FTS5 能力实现，不包含此前 vendored 的 Basic Memory 源码；planning-with-files 仍为行为与 Skill 级改编。固定上游提交、修改范围和许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

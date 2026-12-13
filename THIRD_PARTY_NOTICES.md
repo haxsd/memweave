@@ -1,30 +1,16 @@
 # Third-Party Notices
 
-MemWeave is licensed under the GNU Affero General Public License, version 3 or later (`AGPL-3.0-or-later`). The full license text is in [LICENSE](LICENSE).
+MemWeave is licensed under the MIT License. The full license text is in [LICENSE](LICENSE).
 
-This file records upstream code and behavior that MemWeave will directly copy, fork or adapt. It is part of the public source distribution and must be updated whenever upstream code is imported or modified.
+This file records upstream code and behavior that MemWeave directly copies, forks or adapts. It is part of the public source distribution and must be updated whenever upstream code is imported or modified.
 
-## Basic Memory
+## Basic Memory (removed)
 
 - Upstream: https://github.com/basicmachines-co/basic-memory
-- Fixed upstream commit: `438d49776b8682f0a561bb3dc66092a33a5a829b` (`main`, verified 2026-10-27)
 - Upstream license: `AGPL-3.0-or-later`
-- Copyright and attribution: Basic Machines and upstream contributors retain their rights.
-- License text: the AGPL text is provided in [LICENSE](LICENSE).
-- Direct-use scope: the runtime subset of the pinned upstream source tree retained under `src/basic_memory/`, exercising Markdown note parsing, filesystem synchronization, SQLite/repository indexing, project model, FTS search and context-building implementation behind MemWeave's single-process adapter. Omitted upstream files remain available at the pinned upstream commit under the upstream AGPL license.
-- Integration location: `src/basic_memory/` plus `src/memweave/basic_memory_engine.py` and `src/memweave/basic_memory_index.py`; Basic Memory is not kept or started as a second MCP service.
-- Upstream sync method: pin the commit above, keep MemWeave-specific task changes isolated, review the upstream diff before each update, and update this notice with the new commit and changed paths.
-
-### Current vendored manifest (updated 2026-11-02)
-
-- Upstream baseline: Basic Memory `0.24.1` at commit `438d49776b8682f0a561bb3dc66092a33a5a829b` contains 546 files, 486 Python files and 6,746,424 bytes after LF normalization.
-- Retained source tree: `src/basic_memory/` now contains 268 files, 266 Python files and 2,999,029 bytes after LF normalization (3,074,463 bytes in this Windows CRLF checkout).
-- Source-tree comparison: 262 of the 268 retained files match the pinned upstream tree byte-for-byte after LF normalization. Six files contain the declared local adaptations listed below. The other 278 upstream files are intentionally omitted because they are outside MemWeave's runtime closure.
-- Runtime use: MemWeave's single-process `src/memweave/basic_memory_engine.py` uses Basic Memory's Markdown, SQLite, project, FTS search and context services. Basic Memory's own MCP, HTTP, CLI, cloud, importer, watcher, man-page and OKF entrypoints are not vendored and are not started.
-- Local modifications under `src/basic_memory/`: `config.py` degrades the removed CLI credential import to `False`; `services/link_resolver.py` degrades the removed MCP project-context import to `None`; `repository/embedding_provider_factory.py` accepts `semantic_embedding_provider="none"` for text-only operation; `repository/sqlite_search_repository.py` marks semantic search disabled when no provider exists; `repository/search_repository.py` skips vector-index construction when no provider exists; `repository/search_refresh_race.py` degrades its optional PostgreSQL exception import for SQLite-only use.
-- MemWeave-owned integration files are `src/memweave/basic_memory_engine.py`, `src/memweave/basic_memory_index.py`, the MCP lifespan in `src/memweave/server.py`, and lifecycle/synchronization changes in `src/memweave/services.py`, `cli.py`, `hooks.py`, `codex_hooks.py` and `storage.py`.
-- Current package data includes only Alembic `alembic.ini`, `script.py.mako` and 42 version scripts from the retained Basic Memory tree. The former prompt templates, MCP resource and MCP UI HTML files were removed with the pruned entrypoints; the older wheel that still contained them is superseded and must not be used as current package evidence.
-- Direct-use result: no planning-with-files script source was copied. Its MIT license text is retained and selected lifecycle behavior was adapted in the initial integration; the exact upstream and MemWeave target files are recorded in the adaptation manifest below.
+- Status: **no Basic Memory source code is vendored or redistributed by MemWeave.**
+- Background: earlier development snapshots vendored a pinned runtime subset under `src/basic_memory/`. The derived search index has since been replaced by a MemWeave-owned implementation in `src/memweave/search_index.py` that uses only Python's standard-library `sqlite3` module with WAL journaling and FTS5. No upstream Basic Memory file, schema, migration or adapter remains in this repository, and no AGPL obligation carries into the current distribution.
+- Compatibility boundary: record formats are MemWeave's own Markdown frontmatter. Permalink generation, script n-gram tokenization and context projection are independently implemented from the documented behavior, not copied from upstream.
 
 ## planning-with-files
 
@@ -46,9 +32,8 @@ This file records upstream code and behavior that MemWeave will directly copy, f
 
 ## Distribution policy
 
-- The fused MemWeave source is distributed under `AGPL-3.0-or-later`.
-- There is no closed-source distribution path for code derived from Basic Memory.
-- Source availability, license texts, attribution, upstream commits and modification records must travel with releases.
+- The MemWeave source is distributed under the MIT License.
+- Runtime dependencies are limited to `mcp`, `filelock`, `pathspec`, `tomlkit` and `pydantic`; the search index adds no third-party dependency.
 - Third-party names and links do not imply endorsement.
 
 ## Change record
@@ -56,5 +41,5 @@ This file records upstream code and behavior that MemWeave will directly copy, f
 - 2026-10-27: initial provenance record; upstream commits verified against the current branches. No upstream source files imported yet.
 - 2026-10-27: imported Basic Memory `0.24.1`, recorded the 546-file source tree, local modification paths, one-process runtime boundary, and packaged upstream resources. planning-with-files remains license-only pending adaptation.
 - 2026-10-27: adapted the pinned planning-with-files lifecycle and templates into MemWeave task/WorkUnit/phase records and the single continuity Skill; no upstream scripts were copied.
-- 2026-11-02: pruned 278 vendored Basic Memory files that were outside the MemWeave runtime closure. The retained tree is 268 files, with six explicitly documented local modifications; removed CLI/MCP/HTTP/cloud/importer/watcher/man/OKF entrypoints and their package resources.
-
+- 2026-11-02: pruned 278 vendored Basic Memory files that were outside the MemWeave runtime closure. The retained tree was 268 files, with six explicitly documented local modifications.
+- 2026-12-13: removed the remaining vendored Basic Memory tree and its adapters, replaced the derived index with a native `sqlite3` WAL + FTS5 implementation, and relicensed MemWeave under MIT. planning-with-files attribution is unchanged.
