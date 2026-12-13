@@ -5,6 +5,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import zipfile
 from pathlib import Path
 
 from memweave.integrations import mcp_python_executable
@@ -44,6 +45,53 @@ class CliTests(unittest.TestCase):
         completed = self.command("doctor")
         self.assertTrue(json.loads(completed.stdout)["data"]["initialized"])
         self.assertTrue((self.home / "config.toml").is_file())
+
+    def test_json_output_is_utf8_when_captured_without_pythonutf8(self):
+        # Windows defaults to the ANSI code page for pipes.  Remove the test
+        # helper's PYTHONUTF8 override so this covers the real Agent capture path.
+        environment = {
+            key: value for key, value in os.environ.items() if key != "PYTHONUTF8"
+        }
+        completed = subprocess.run(
+            [sys.executable, "-m", "memweave", "init", "--home", str(self.home)],
+            capture_output=True,
+            encoding="utf-8",
+            env=environment,
+            timeout=20,
+            cwd=self.temporary.name,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        output = json.loads(completed.stdout)
+        self.assertEqual(
+            Path(output["data"]["home"]).resolve(), self.home.resolve()
+        )
+
+    def test_export_cli_writes_a_markdown_archive(self):
+        self.initialize()
+        output = Path(self.temporary.name) / "cli-export.zip"
+        completed = self.command("export", "--output", str(output))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        result = json.loads(completed.stdout)["data"]
+        self.assertEqual(result["output"], str(output.resolve()))
+        with zipfile.ZipFile(output) as archive:
+            self.assertIn("manifest.json", archive.namelist())
+
+    def test_import_cli_restores_a_clean_home(self):
+        self.initialize()
+        archive = Path(self.temporary.name) / "cli-import.zip"
+        exported = self.command("export", "--output", str(archive))
+        self.assertEqual(exported.returncode, 0, exported.stderr)
+        preview = self.command("import", "--input", str(archive), "--dry-run")
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertTrue(json.loads(preview.stdout)["data"]["dry_run"])
+        restored = self.command("import", "--input", str(archive), "--strategy", "skip")
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        data = json.loads(restored.stdout)["data"]
+        self.assertEqual(data["strategy"], "skip")
+        self.assertEqual(data["total"], data["unchanged"])
+        missing = self.command("import", "--input", str(archive.with_name("absent.zip")))
+        self.assertEqual(missing.returncode, 1)
+        self.assertEqual(json.loads(missing.stderr)["error"]["code"], "RECORD_INVALID")
 
     def test_call_reads_json_from_stdin_and_reports_domain_errors(self):
         self.initialize()

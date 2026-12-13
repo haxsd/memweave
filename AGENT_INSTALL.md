@@ -2,6 +2,8 @@
 
 > 用户把仓库链接交给你并要求安装时，按本文实际完成接入；用户只是询问产品时，不要自动安装。
 
+> PyPI 上的 `memweave` 属于另一个项目。安装本产品时使用本仓库源码或官方 GitHub Release，不要执行 `pip install memweave`。
+
 MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 `--home`，并且从同一个项目绝对路径恢复同一项目身份。仓库：https://github.com/haxsd/memweave
 
 完整接入需要三层同时成立：MCP 提供能力，Skill/Rule 规定工作循环，启动通道在首轮激活它。Skill 通常按需加载，不能单独保证启动；Hook 只是启动通道的一种实现，always-on Rule 或等价首轮指令也可以。**只有 MCP 工具出现、没有启动通道时，只能标记“核心已连接，尚未完整接入”。**
@@ -104,7 +106,26 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 
 部分宿主会给 MCP 工具名加服务前缀，Cursor 常见格式是 `project-0-<project>-memweave-memweave_*`；应按完整名称的后缀识别，调用时使用工具列表里的完整名称。
 
-## 6. 更新
+## 6. 导出与交接
+
+需要离线备份、换机或交接时，导出规范 Markdown 与校验清单：
+
+```powershell
+& '<MemWeave 克隆>\.venv\Scripts\python.exe' -m memweave export --home '<共享记忆库绝对路径>' --output '<绝对路径>.zip'
+```
+
+ZIP 不包含派生索引、锁、日志或备份目录；默认拒绝覆盖，用户明确确认后才加 `--force`。导出不会删除原记忆库。
+
+需要恢复时使用配对的导入命令。导入在写盘前校验清单、每条记录的 SHA256 与记录身份，全部通过才写入：
+
+```powershell
+& '<MemWeave 克隆>\.venv\Scripts\python.exe' -m memweave import --home '<共享记忆库绝对路径>' --input '<绝对路径>.zip' --dry-run
+& '<MemWeave 克隆>\.venv\Scripts\python.exe' -m memweave import --home '<共享记忆库绝对路径>' --input '<绝对路径>.zip'
+```
+
+先跑 `--dry-run` 看计划（不会创建记忆库、不取锁、不写文件）。同路径已有不同内容时默认 `--strategy fail` 整体失败、一条不写；可用 `skip` 保留本地记录或 `overwrite` 用备份替换。重复导入相同内容计为 `unchanged`，导入后自动重建搜索索引（`--no-rebuild` 可跳过）。被遗忘（墓碑）的记录也会在重新导入后恢复。
+
+## 7. 更新
 
 更新源码后重新运行 bootstrap 或执行 `pip install .`，再运行 `setup`。保留原记忆库和自定义内容；更新 Hook 定义后重新完成宿主信任。不要自动切换分支、丢弃本地修改或升级到用户未指定的版本。
 

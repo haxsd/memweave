@@ -5,8 +5,40 @@ import sys
 from pathlib import Path
 
 from memweave import __version__
-from memweave.diagnostics import Diagnostics, DiagnosticError
+from memweave.diagnostics import Diagnostics, DiagnosticError, result
 from memweave.integrations import client_configuration
+
+
+COMMAND_HELP = {
+    "init": "初始化记忆库目录与本地元数据",
+    "doctor": "只读检查记忆库初始化状态和版本",
+    "serve": "以 stdio MCP 服务运行（通常由客户端启动）",
+    "config": "输出某个客户端的 MCP/Hook 配置片段",
+    "hook": "处理客户端生命周期 Hook 事件",
+    "probe": "通过真实 stdio MCP 做一次读写自检",
+    "call": "直接调用一个 Service action（调试/脚本）",
+    "ui": "打开本地 Web 控制台（查看与维护）",
+    "recover": "恢复中断的写入操作",
+    "rebuild": "从 Markdown 重建派生搜索索引",
+    "demo": "在临时记忆中跑一遍最小演示",
+    "setup": "把 MemWeave 接入一个项目",
+    "check": "检查项目接入并可选执行协议探测",
+    "export": "导出规范 Markdown 与校验清单 ZIP",
+    "import": "从导出的 ZIP 备份校验并导入记忆库",
+}
+
+
+def configure_pipe_encoding() -> None:
+    """Keep CLI JSON and diagnostics readable when stdout is a pipe.
+
+    Windows decodes text pipes with the active ANSI code page by default, so
+    agents that capture ``memweave --json`` as UTF-8 otherwise see mojibake or
+    a UnicodeDecodeError.  Interactive consoles keep their local encoding;
+    captured output uses the explicit UTF-8 contract documented for JSON.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and not stream.isatty() and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
 
 def emit_error(error: DiagnosticError) -> None:
@@ -134,12 +166,29 @@ def run_hook(arguments: argparse.Namespace, diagnostics: Diagnostics) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="memweave")
+    configure_pipe_encoding()
+    parser = argparse.ArgumentParser(
+        prog="memweave",
+        description="MemWeave 织忆：给本地编码 Agent 提供任务接续与可审查的项目知识。",
+        epilog=(
+            "常用流程：init → setup --client <cursor|codex|devin> --root <项目> → "
+            "check --probe → 重载客户端。导出一份可迁移备份："
+            "memweave export --home <记忆库> --output <文件.zip>。"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--version", action="version", version=__version__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for command in ("init", "doctor", "serve", "config", "hook", "probe", "call", "ui", "recover", "rebuild", "demo", "setup", "check"):
-        subparser = subparsers.add_parser(command)
-        subparser.add_argument("--home", required=command not in ("setup", "check"), type=Path)
+    for command in ("init", "doctor", "serve", "config", "hook", "probe", "call", "ui", "recover", "rebuild", "demo", "setup", "check", "export", "import"):
+        subparser = subparsers.add_parser(
+            command,
+            help=COMMAND_HELP[command],
+            description=COMMAND_HELP[command],
+        )
+        subparser.add_argument(
+            "--home", required=command not in ("setup", "check"), type=Path,
+            help="记忆库目录；默认由 setup 写入的项目清单记录",
+        )
         if command in ("serve", "config", "setup"):
             subparser.add_argument("--toolset", choices=("core", "full", "universal"), default=None,
                                    help=argparse.SUPPRESS)
@@ -162,6 +211,17 @@ def main(argv: list[str] | None = None) -> int:
             subparser.add_argument("--root", type=Path, default=Path.cwd())
         elif command == "demo":
             subparser.add_argument("--root", type=Path, default=Path.cwd())
+        elif command == "export":
+            subparser.add_argument("--output", required=True, type=Path, help="ZIP 输出路径")
+            subparser.add_argument("--force", action="store_true", help="允许覆盖已有输出")
+        elif command == "import":
+            subparser.add_argument("--input", required=True, type=Path, help="待导入的 ZIP 路径")
+            subparser.add_argument(
+                "--strategy", choices=("fail", "skip", "overwrite"), default="fail",
+                help="目标已有不同内容时的处理策略",
+            )
+            subparser.add_argument("--dry-run", action="store_true", help="只校验并预览结果，不写入文件")
+            subparser.add_argument("--no-rebuild", action="store_true", help="跳过导入后的搜索索引重建")
         elif command in ("setup", "check"):
             subparser.add_argument("--root", type=Path, default=Path.cwd())
             subparser.add_argument("--json", action="store_true")
@@ -174,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             if command == "check":
                 subparser.add_argument("--probe", action="store_true")
-    clients_parser = subparsers.add_parser("clients")
+    clients_parser = subparsers.add_parser("clients", help="批量巡检客户端接入")
     clients_subparsers = clients_parser.add_subparsers(dest="clients_command", required=True)
     clients_doctor = clients_subparsers.add_parser("doctor")
     clients_doctor.add_argument("--home", type=Path, default=Path.home() / ".memweave")
@@ -192,7 +252,6 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if arguments.command == "clients":
             from memweave.client_doctor import CLIENTS, doctor_clients
-            from memweave.diagnostics import result
             selected_clients = CLIENTS if arguments.client == "all" else (arguments.client,)
             output = result(doctor_clients(
                 arguments.home, roots=arguments.root, clients=selected_clients,
@@ -205,7 +264,6 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if output["data"]["state"] == "needs_attention" else 0
         if arguments.command in ("setup", "check"):
             from memweave.installation import check_installation, setup_cursor
-            from memweave.diagnostics import result
             if arguments.client == "codex":
                 from memweave.codex_installation import check_codex, setup_codex
                 setup_cursor, check_installation = setup_codex, check_codex
@@ -273,6 +331,17 @@ def main(argv: list[str] | None = None) -> int:
         elif arguments.command == "demo":
             from memweave.demo import run_demo
             output = asyncio.run(run_demo(arguments.home, arguments.root))
+        elif arguments.command == "export":
+            from memweave.export import export_home
+            output = result(export_home(
+                arguments.home, arguments.output, force=arguments.force,
+            ))
+        elif arguments.command == "import":
+            from memweave.importing import import_home
+            output = result(import_home(
+                arguments.home, arguments.input, strategy=arguments.strategy,
+                dry_run=arguments.dry_run, rebuild_index=not arguments.no_rebuild,
+            ))
         else:
             from memweave.probe import run_probe
 

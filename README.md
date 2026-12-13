@@ -24,6 +24,8 @@ MemWeave 是已有编程 Agent 的本地连续工作层。它把任务目标、�
 
 MemWeave 推荐由已有 Agent 安装：Agent 可以先检查操作系统、Python、已安装的 MCP 客户端和现有配置，再选择对应路径，避免用户手工找配置文件。
 
+> **注意**：PyPI 上的 `memweave` 是另一个项目，不是本仓库的发布包。本项目当前只支持从源码或 GitHub Release 安装；不要把 `pip install memweave` 当作 MemWeave 的安装命令。
+
 把仓库链接、目标项目绝对路径和正在使用的客户端交给 Agent，并让它从 [AGENT_INSTALL.md](AGENT_INSTALL.md) 开始。可以直接复制：
 
 ```text
@@ -52,6 +54,28 @@ Agent 会先做只读盘点，再运行 `scripts/bootstrap.py --dry-run`；只�
 ```
 
 把输出中的 `mcpServers.memweave` 合入客户端配置，并把 [接续 Skill](src/memweave/skills/memweave-continuity/SKILL.md) 复制到客户端支持的技能目录。还必须安装一条 always-on Rule、受管 `AGENTS.md` 块或等价首轮指令，要求首个项目动作调用 `workspace_prepare`；只连接 MCP 不算完整接入。Codex 由 `setup --client codex` 自动维护 `AGENTS.md` 中的受管块。
+
+## 导出与迁移
+
+权威记录都在记忆库的 Markdown 里。需要离线备份或换机时，使用内置导出：
+
+```powershell
+& '<MemWeave 克隆>\.venv\Scripts\python.exe' -m memweave export --home "$HOME\.memweave" --output "$HOME\memweave-export.zip"
+```
+
+ZIP 只包含规范 Markdown 与 `manifest.json`（记录路径、ID、类型、SHA256），不包含派生 SQLite 索引、锁、日志或备份目录。默认拒绝覆盖已有文件，确认后加 `--force`。
+
+换机或恢复时用配对的导入命令。它先校验清单、每条记录的 SHA256 和记录自身身份，全部通过才写盘：
+
+```powershell
+# 先看计划，不创建、不加锁、不写任何文件
+& '<MemWeave 克隆>\.venv\Scripts\python.exe' -m memweave import --home "$HOME\.memweave" --input "$HOME\memweave-export.zip" --dry-run
+
+# 确认后导入；目标已有不同内容时默认整体失败，不做部分写入
+& '<MemWeave 克隆>\.venv\Scripts\python.exe' -m memweave import --home "$HOME\.memweave" --input "$HOME\memweave-export.zip"
+```
+
+`--strategy` 决定同路径已有不同内容时的行为：`fail`（默认，一条都不写）、`skip`（保留本地记录）或 `overwrite`（用备份替换）。内容完全相同的记录计为 `unchanged`，重复导入是幂等的；导入成功后自动重建派生搜索索引，`--no-rebuild` 可跳过。
 
 ## 它如何工作
 
