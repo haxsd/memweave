@@ -612,6 +612,6 @@ class Service(MigrationMixin, TaskServiceMixin, KnowledgeServiceMixin):
                 self._index_error = str(error)
                 raise DiagnosticError(
                     "INDEX_UNAVAILABLE",
-                    "Basic Memory index rebuild failed; the Markdown records were not changed.",
+                    "Search index rebuild failed; the Markdown records were not changed.",
                 ) from error
         return output

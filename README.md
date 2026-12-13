@@ -99,7 +99,7 @@ MemWeave 只有两层产品语义：任务工作记忆（目标、验收、检�
 
 ## 项目状态
 
-`0.3.0` 已经公开，克隆本仓库并按上面的安装步骤即可使用。当前仍是早期版本，能力和文档还会继续完善。CI 在每次 push 和 pull request 上运行完整 unittest。
+`0.4.0` 已发布，支持通过 PyPI 包 `memweave-mcp` 一键接入或从本仓库源码安装。底层采用 MIT 许可与纯标准库 `sqlite3` WAL+FTS5 检索索引，CI 在每次 push 和 pull request 上运行 Linux 与 Windows 双平台 ruff 静态检查及完整 unittest。
 
 ## 文档
 
