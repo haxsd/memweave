@@ -1,3 +1,4 @@
+import asyncio
 import json
 import subprocess
 import sys
@@ -5,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from memweave.diagnostics import CLIENT_BOOTSTRAP_CHANNELS, Diagnostics
+from memweave.diagnostics import CLIENT_BOOTSTRAP_CHANNELS, UNIVERSAL_TOOL_COUNT, Diagnostics
 from memweave.integrations import client_configuration, mcp_python_executable, server_command
 from memweave.server import create_server
 
@@ -17,7 +18,7 @@ class ServerStartupTests(unittest.TestCase):
     def test_server_instructions_declare_one_universal_core(self):
         with tempfile.TemporaryDirectory() as directory:
             server = create_server(Diagnostics(Path(directory)))
-        self.assertIn("22-tool core is identical for every stdio MCP client", server.instructions)
+        self.assertIn(f"{UNIVERSAL_TOOL_COUNT}-tool core is identical for every stdio MCP client", server.instructions)
         self.assertIn("never capability tiers", server.instructions)
         self.assertIn("workspace_prepare recovery contract", server.instructions)
         self.assertIn("connected tool list alone is not a complete MemWeave experience", server.instructions)
@@ -38,6 +39,29 @@ class ServerStartupTests(unittest.TestCase):
             CLIENT_BOOTSTRAP_CHANNELS["generic"],
             "manual_host_instruction_required",
         )
+
+    def test_token_tax_stays_within_budget(self):
+        from memweave.clients.base import packaged_skill_bytes
+        from memweave.devin_installation import rule_text as devin_rule
+        from memweave.installation import rule_text as cursor_rule
+
+        with tempfile.TemporaryDirectory() as directory:
+            server = create_server(Diagnostics(Path(directory)))
+            tools = asyncio.run(server.list_tools())
+        tools_json = json.dumps(
+            [tool.model_dump(by_alias=True) for tool in tools], ensure_ascii=False,
+        )
+        skill = packaged_skill_bytes().decode("utf-8")
+        cursor_text = cursor_rule("D:/project").decode("utf-8")
+        devin_text = devin_rule("D:/project").decode("utf-8")
+        self.assertEqual(len(tools), UNIVERSAL_TOOL_COUNT)
+        self.assertEqual(UNIVERSAL_TOOL_COUNT, 17)
+        self.assertLessEqual(len(tools_json), 21000)
+        self.assertLessEqual(len(server.instructions), 2200)
+        self.assertLessEqual(len(skill), 10500)
+        self.assertLessEqual(len(skill.splitlines()), 135)
+        self.assertLessEqual(len(cursor_text), 1450)
+        self.assertLessEqual(len(devin_text), 1450)
 
     def test_json_clients_share_the_same_mcp_server_core(self):
         home = (Path(tempfile.gettempdir()) / "memweave-shared-home").resolve()
