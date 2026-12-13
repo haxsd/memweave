@@ -5,6 +5,11 @@ from pathlib import Path
 
 import tomlkit
 
+from memweave.clients.claude_code import (
+    MANIFEST as CLAUDE_MANIFEST, MCP_CONFIG as CLAUDE_MCP_CONFIG,
+    check_claude_code as _claude_check, manifest_data as _claude_manifest_data,
+    setup_claude_code,
+)
 from memweave.codex_installation import check_codex, setup_codex
 from memweave.devin_installation import (
     MANIFEST as DEVIN_MANIFEST, RULE as DEVIN_RULE, SKILL as DEVIN_SKILL,
@@ -16,15 +21,16 @@ from memweave.storage import Vault
 from memweave.worktrees import linked_worktrees, same_repository
 
 
-CLIENTS = ("cursor", "codex", "devin")
+CLIENTS = ("cursor", "codex", "devin", "claude-code")
 PROJECT_MANIFEST = {
     "cursor": "memweave.json", "codex": ".codex/memweave.json",
-    "devin": ".devin/memweave.json",
+    "devin": ".devin/memweave.json", "claude-code": CLAUDE_MANIFEST,
 }
 PROJECT_CONFIG = {
     "cursor": "mcp.json", "codex": ".codex/config.toml",
-    "devin": ".devin/memweave.json",
+    "devin": ".devin/memweave.json", "claude-code": CLAUDE_MCP_CONFIG,
 }
+JSON_CLIENTS = ("cursor", "devin", "claude-code")
 CHECK_ISSUES = {
     "version": ("version_mismatch", "安装清单版本落后于当前包。", True),
     "server_command": ("server_mismatch", "服务命令或参数与清单不一致。", True),
@@ -35,6 +41,7 @@ CHECK_ISSUES = {
     "inline_hooks": ("duplicate_hooks", "存在重复的内联 Hook 定义，需人工合并。", False),
     "skill": ("skill_drift", "受管 Skill 缺失、落后于当前包或已被人工修改。", True),
     "rule": ("rule_drift", "受管 Cursor Rule 缺失、落后于当前包或已被人工修改。", True),
+    "claude_md": ("claude_md_drift", "受管 CLAUDE.md 启动块缺失、落后于当前包或已被人工修改。", True),
     "gitignore": ("local_ignore_missing", "Cursor 本机受管文件尚未被项目内忽略规则覆盖。", True),
     "manifest": ("manifest_drift", "安装清单与当前服务或资源不一致。", True),
     "memory_home": ("memory_home_unavailable", "清单指向的记忆库不可用。", True),
@@ -137,6 +144,27 @@ def _cursor_global_info(global_base):
     return info
 
 
+def _claude_code_global_info(global_base):
+    """Read Claude Code's user-level MCP entry; never create or modify it."""
+    path = global_base / ".claude.json"
+    info = {"path": path, "server": None, "present": False, "roots": [], "error": None}
+    if not path.is_file():
+        return info
+    try:
+        document = json.loads(path.read_text(encoding="utf-8-sig"))
+        servers = document.get("mcpServers", {}) if isinstance(document, dict) else {}
+        if not isinstance(servers, Mapping):
+            raise ValueError("mcpServers must be an object")
+        info["present"] = "memweave" in servers
+        server = servers.get("memweave")
+        if info["present"] and not isinstance(server, Mapping):
+            raise ValueError("mcpServers.memweave must be an object")
+        info["server"] = dict(server) if isinstance(server, Mapping) else None
+    except (OSError, UnicodeError, ValueError, TypeError) as error:
+        info["error"] = str(error)
+    return info
+
+
 def _global_target(client, info, expected_home, required=False):
     if info["error"]:
         return dict(
@@ -187,7 +215,7 @@ def _global_target(client, info, expected_home, required=False):
 def _invalid_root_target(client, root, source, message):
     relative = {
         "cursor": ".cursor/mcp.json", "codex": ".codex/config.toml",
-        "devin": ".devin/memweave.json",
+        "devin": ".devin/memweave.json", "claude-code": ".mcp.json",
     }[client]
     return dict(
         client=client, scope="project", source=source, root=str(root),
@@ -198,7 +226,14 @@ def _invalid_root_target(client, root, source, message):
 
 
 def _project_server(root, client):
-    project = ProjectFiles(root, directory="." if client == "codex" else ".cursor")
+    if client in ("codex", "claude-code"):
+        project = ProjectFiles(root, directory=".")
+        if client == "claude-code":
+            mcp = project.load(PROJECT_CONFIG[client])
+            servers = mcp.get("mcpServers", {})
+            return servers.get("memweave") if isinstance(servers, Mapping) else None
+    else:
+        project = ProjectFiles(root, directory=".cursor")
     if client == "cursor":
         mcp = project.load("mcp.json")
         servers = mcp.get("mcpServers", {})
@@ -307,10 +342,88 @@ def _inspect_devin_project(root, expected_home, source, global_base, global_serv
     )
 
 
+def _inspect_claude_code_project(root, expected_home, source, registered, global_server):
+    """Inspect one Claude Code project root without writing anything."""
+    project = ProjectFiles(root, directory=".")
+    manifest_bytes = project.read(CLAUDE_MANIFEST)
+    if manifest_bytes is None and project.read(".mcp.json") is None:
+        if source == "codex_known":
+            return None
+        fixable = source != "explicit"
+        return dict(
+            client="claude-code", scope="project", source=source, root=str(project.root),
+            config_path=str(project.path(CLAUDE_MCP_CONFIG)), state="not_installed",
+            home=str(expected_home), toolset=None, fixable=fixable,
+            issues=[] if not fixable else [{
+                "code": "client_not_installed",
+                "message": "已发现的项目根缺少 Claude Code 项目级 .mcp.json 入口。",
+                "fixable": True,
+            }],
+        )
+    issues = []
+    checks = []
+    manifest = None
+    if manifest_bytes is not None:
+        try:
+            manifest = _claude_manifest_data(project)
+        except (DiagnosticError, KeyError, TypeError, AttributeError):
+            _add_issue(issues, "config_invalid", "安装清单无法安全解析，修复前需人工保留。", False)
+    if manifest is not None:
+        manifest_home = Path(manifest["home"]).expanduser().resolve()
+        if manifest_home != expected_home:
+            _add_issue(
+                issues, "stale_home",
+                f"项目清单使用 {manifest_home}，活动记忆库是 {expected_home}。", True,
+            )
+        if not _registered_project(project.root, registered):
+            _add_issue(issues, "project_unregistered", "项目根目录尚未登记到活动记忆库。", True)
+        checked = _claude_check(project.root)
+        for item in checked.get("checks", []):
+            if item["state"] == "ok":
+                continue
+            checks.append(dict(name=item["name"], message=item["message"]))
+            mapped = CHECK_ISSUES.get(item["name"])
+            if mapped:
+                _add_issue(issues, *mapped)
+        toolset = "universal"
+        manifest_home_value = str(manifest_home)
+    elif manifest_bytes is None:
+        _add_issue(issues, "unmanaged_installation", "存在 MemWeave 入口，但没有受管安装清单。", True)
+        manifest_home_value = None
+        toolset = "universal"
+    else:
+        manifest_home_value = None
+        toolset = "universal"
+    try:
+        server = _project_server(root, "claude-code")
+    except (DiagnosticError, UnicodeError, ValueError, TypeError):
+        server = None
+    if manifest is not None and global_server is not None and not _same_server(
+        global_server, manifest["server"], "claude-code",
+    ):
+        _add_issue(
+            issues, "duplicate_mcp", "本机全局入口与项目安装清单指向不同服务。", False,
+        )
+    return dict(
+        client="claude-code", scope="project", source=source, root=str(project.root),
+        config_path=str(project.path(CLAUDE_MCP_CONFIG)),
+        state="ready" if not issues else "needs_attention",
+        home=manifest_home_value or (
+            str(_server_home(server)) if _server_home(server) else None
+        ),
+        toolset=toolset, fixable=any(item["fixable"] for item in issues),
+        issues=issues, checks=checks,
+    )
+
+
 def _inspect_project(root, client, expected_home, source, registered, global_server, global_base):
     if client == "devin":
         return _inspect_devin_project(
             root, expected_home, source, global_base, global_server,
+        )
+    if client == "claude-code":
+        return _inspect_claude_code_project(
+            root, expected_home, source, registered, global_server,
         )
     project = ProjectFiles(root, directory="." if client == "codex" else ".cursor")
     manifest_bytes = project.read(PROJECT_MANIFEST[client])
@@ -424,6 +537,8 @@ def _repair(target, home, registered, global_server, global_base):
     try:
         if target["client"] == "cursor":
             repaired = setup_cursor(root, home, toolset)
+        elif target["client"] == "claude-code":
+            repaired = setup_claude_code(root, home, toolset)
         elif target["client"] == "devin":
             repaired = setup_devin(
                 root, home, toolset, global_base=global_base, write_global=False,
@@ -479,6 +594,8 @@ def doctor_clients(home, roots=None, clients=CLIENTS, fix=False, global_base=Non
             infos[client] = _codex_global_info(global_base)
         elif client == "devin":
             infos[client] = _devin_global_info(global_base)
+        elif client == "claude-code":
+            infos[client] = _claude_code_global_info(global_base)
         else:
             infos[client] = _cursor_global_info(global_base)
 

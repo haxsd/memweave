@@ -15,6 +15,7 @@ CLIENT_BOOTSTRAP_CHANNELS = {
     "codex": "always_on_agents+lifecycle_hooks_best_effort",
     "cursor": "always_on_rule+lifecycle_hooks_best_effort",
     "devin": "always_on_rule",
+    "claude-code": "always_on_claude_md",
     "generic": "manual_host_instruction_required",
 }
 
@@ -148,6 +149,10 @@ class Diagnostics:
                 },
                 "devin": {
                     "bootstrap_channel": CLIENT_BOOTSTRAP_CHANNELS["devin"],
+                    "desktop_verification": "unverified",
+                },
+                "claude-code": {
+                    "bootstrap_channel": CLIENT_BOOTSTRAP_CHANNELS["claude-code"],
                     "desktop_verification": "unverified",
                 },
             },

@@ -10,6 +10,7 @@ from unittest import mock
 import tomlkit
 
 from memweave.client_doctor import doctor_clients
+from memweave.clients.claude_code import SKILL as CLAUDE_SKILL, setup_claude_code
 from memweave.codex_installation import setup_codex
 from memweave.devin_installation import devin_config_path, setup_devin
 from memweave.integrations import server_command
@@ -51,15 +52,41 @@ class ClientDoctorTests(unittest.TestCase):
         setup_cursor(self.root, self.home)
         setup_codex(self.root, self.home)
         setup_devin(self.root, self.home, global_base=self.global_base)
+        setup_claude_code(self.root, self.home)
         self.write_codex_global(server=server_command(self.home))
         first = doctor_clients(self.home, global_base=self.global_base)
         self.assertEqual(first["state"], "ready")
-        self.assertEqual(first["summary"]["ready"], 4)
+        self.assertEqual(first["summary"]["ready"], 5)
         self.assertEqual(first["coverage"]["state"], "complete")
         before = self.snapshot()
         second = doctor_clients(self.home, global_base=self.global_base)
         self.assertEqual(second, first)
         self.assertEqual(before, self.snapshot())
+
+    def test_claude_code_project_drift_is_detected_and_repaired(self):
+        setup_claude_code(self.root, self.home)
+        skill = self.root / CLAUDE_SKILL
+        skill.unlink()
+
+        found = doctor_clients(
+            self.home, clients=("claude-code",), global_base=self.global_base,
+        )
+        target = next(item for item in found["targets"] if item["scope"] == "project")
+        self.assertEqual(target["state"], "needs_attention")
+        self.assertIn("skill_drift", {issue["code"] for issue in target["issues"]})
+
+        repaired = doctor_clients(
+            self.home, clients=("claude-code",), fix=True, global_base=self.global_base,
+        )
+        target = next(item for item in repaired["targets"] if item["scope"] == "project")
+        self.assertEqual(target["state"], "repaired")
+        self.assertTrue(skill.is_file())
+        self.assertEqual(
+            doctor_clients(
+                self.home, clients=("claude-code",), global_base=self.global_base,
+            )["state"],
+            "ready",
+        )
 
     def test_devin_local_install_does_not_require_global_config(self):
         setup_devin(self.root, self.home, global_base=self.global_base)

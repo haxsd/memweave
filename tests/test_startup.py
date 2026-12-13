@@ -42,7 +42,7 @@ class ServerStartupTests(unittest.TestCase):
     def test_json_clients_share_the_same_mcp_server_core(self):
         home = (Path(tempfile.gettempdir()) / "memweave-shared-home").resolve()
         expected = server_command(home)
-        for client in ("cursor", "devin", "generic"):
+        for client in ("cursor", "devin", "claude-code", "generic"):
             with self.subTest(client=client):
                 configured = json.loads(client_configuration(client, "mcp", home))
                 self.assertEqual(configured["mcpServers"]["memweave"], expected)

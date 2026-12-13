@@ -13,7 +13,7 @@ class BootstrapTests(unittest.TestCase):
             root = Path(directory) / "项目 ' root"
             root.mkdir()
             home = Path(directory) / "memory home"
-            for client in ("codex", "cursor", "devin"):
+            for client in ("codex", "cursor", "devin", "claude-code"):
                 with self.subTest(client=client):
                     completed = subprocess.run(
                         [sys.executable, str(script), "--client", client, "--root", str(root),

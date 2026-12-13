@@ -172,6 +172,7 @@ def owns_cursor_hook(entry):
 
 
 def merged_ignore(project, relative, lines):
+    """Append only missing ignore lines; never rewrite the user's own entries."""
     content = project.read(relative)
     try:
         text = content.decode("utf-8-sig") if content is not None else ""

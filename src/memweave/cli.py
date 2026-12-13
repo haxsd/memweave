@@ -171,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="memweave",
         description="MemWeave 织忆：给本地编码 Agent 提供任务接续与可审查的项目知识。",
         epilog=(
-            "常用流程：init → setup --client <cursor|codex|devin> --root <项目> → "
+            "常用流程：init → setup --client <cursor|codex|devin|claude-code> --root <项目> → "
             "check --probe → 重载客户端。导出一份可迁移备份："
             "memweave export --home <记忆库> --output <文件.zip>。"
         ),
@@ -195,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
         if command == "serve":
             subparser.add_argument("--diagnostic", action="store_true", help=argparse.SUPPRESS)
         if command == "config":
-            subparser.add_argument("--client", required=True, choices=("cursor", "codex", "devin", "generic"))
+            subparser.add_argument("--client", required=True, choices=("cursor", "codex", "devin", "claude-code", "generic"))
             subparser.add_argument("--kind", choices=("mcp", "hooks"), default="mcp")
             subparser.add_argument("--root", type=Path)
         elif command == "hook":
@@ -225,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         elif command in ("setup", "check"):
             subparser.add_argument("--root", type=Path, default=Path.cwd())
             subparser.add_argument("--json", action="store_true")
-            subparser.add_argument("--client", choices=("cursor", "codex", "devin"), default="cursor")
+            subparser.add_argument("--client", choices=("cursor", "codex", "devin", "claude-code"), default="cursor")
             subparser.add_argument("--global-base", type=Path, help=argparse.SUPPRESS)
             if command == "setup":
                 subparser.add_argument(
@@ -239,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     clients_doctor = clients_subparsers.add_parser("doctor")
     clients_doctor.add_argument("--home", type=Path, default=Path.home() / ".memweave")
     clients_doctor.add_argument("--root", action="append", type=Path)
-    clients_doctor.add_argument("--client", choices=("all", "cursor", "codex", "devin"), default="all")
+    clients_doctor.add_argument("--client", choices=("all", "cursor", "codex", "devin", "claude-code"), default="all")
     clients_doctor.add_argument("--fix", action="store_true")
     clients_doctor.add_argument("--json", action="store_true")
     arguments = parser.parse_args(argv)
@@ -263,11 +263,8 @@ def main(argv: list[str] | None = None) -> int:
                 emit_client_diagnosis(output["data"])
             return 1 if output["data"]["state"] == "needs_attention" else 0
         if arguments.command in ("setup", "check"):
-            from memweave.installation import check_installation, setup_cursor
-            if arguments.client == "codex":
-                from memweave.codex_installation import check_codex, setup_codex
-                setup_cursor, check_installation = setup_codex, check_codex
-            elif arguments.client == "devin":
+            from memweave.clients import get_adapter
+            if arguments.client == "devin":
                 from memweave.devin_installation import check_devin, setup_devin
                 if arguments.command == "setup":
                     output = result(setup_devin(
@@ -280,11 +277,12 @@ def main(argv: list[str] | None = None) -> int:
                         arguments.root, arguments.home, arguments.probe,
                         global_base=arguments.global_base,
                     ))
-            if arguments.client != "devin":
+            else:
+                adapter = get_adapter(arguments.client)
                 if arguments.command == "setup":
-                    output = result(setup_cursor(arguments.root, arguments.home, arguments.toolset))
+                    output = result(adapter.setup(arguments.root, arguments.home, arguments.toolset))
                 else:
-                    output = result(check_installation(arguments.root, arguments.home, arguments.probe))
+                    output = result(adapter.check(arguments.root, arguments.home, arguments.probe))
             if arguments.json:
                 print(json.dumps(output, ensure_ascii=False, indent=2))
             else:

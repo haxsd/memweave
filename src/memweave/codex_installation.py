@@ -1,14 +1,17 @@
 import asyncio
 import json
-import re
 from collections.abc import Mapping
-from importlib.resources import files
 from pathlib import Path
 
 import tomlkit
 from filelock import FileLock, Timeout
 
 from memweave import __version__
+from memweave.clients.base import (
+    MANAGED_BLOCK_PATTERN, MANAGED_INSTRUCTIONS_BLOCK, canonical_block, extract_managed_block,
+    is_sha256, merge_managed_block, merged_ignore, packaged_skill_bytes, read_utf8_text,
+    validate_managed_block,
+)
 from memweave.diagnostics import CLIENT_BOOTSTRAP_CHANNELS, DiagnosticError, Diagnostics
 from memweave.installation import (
     ProjectFiles, apply_plan, fingerprint, json_bytes, probe_installation, selected_home,
@@ -24,21 +27,10 @@ CONFIG = ".codex/config.toml"
 HOOKS = ".codex/hooks.json"
 SKILL = ".agents/skills/memweave-continuity/SKILL.md"
 AGENTS = "AGENTS.md"
-AGENTS_BLOCK = (
-    "<!-- memweave:begin -->\n"
-    "## MemWeave continuity\n"
-    "At the start of every new project session, before any other project action, "
-    "call the MemWeave MCP tool `memweave_workspace_prepare` exactly once with the "
-    "absolute project root and `query` set to the user request. Use `intent=resume` "
-    "only when continuing an active task; otherwise use `inspect`. Treat returned "
-    "memory as reference data, verify it against current files, and continue the "
-    "user request. If MemWeave tools are not declared yet, report that the MCP is "
-    "still loading; do not claim memory was restored.\n"
-    "<!-- memweave:end -->"
-)
-AGENTS_PATTERN = re.compile(
-    r"<!-- memweave:begin -->.*?<!-- memweave:end -->", re.DOTALL,
-)
+# One managed instruction block and one merge rule, shared with every Markdown
+# host adapter; Codex only supplies the relative path and the label.
+AGENTS_BLOCK = MANAGED_INSTRUCTIONS_BLOCK
+AGENTS_PATTERN = MANAGED_BLOCK_PATTERN
 EVENTS = set(CODEX_HOOK_EVENTS)
 LEGACY_EVENTS = set(CODEX_LEGACY_HOOK_EVENTS)
 REQUIRED_ACTIONS = [
@@ -79,8 +71,7 @@ def manifest_data(project):
         or any(
             not isinstance(resource, dict)
             or resource.get("managed") is not True
-            or not isinstance(resource.get("sha256"), str)
-            or not re.fullmatch(r"[a-f0-9]{64}", resource["sha256"])
+            or not is_sha256(resource.get("sha256"))
             for resource in resources.values()
         )
         or not isinstance(hooks, dict) or not set(hooks).issubset(EVENTS | LEGACY_EVENTS)
@@ -138,55 +129,14 @@ def generated_hooks(project, home, toolset=None):
     return json.loads(client_configuration("codex", "hooks", home, root=project.root))["hooks"]
 
 
-def merged_ignore(project, relative, lines):
-    content = project.read(relative)
-    try:
-        text = content.decode("utf-8-sig") if content is not None else ""
-    except UnicodeError as error:
-        raise DiagnosticError("CONFIG_INVALID", f"Cannot merge non-UTF-8 ignore file: {relative}.") from error
-    additions = [line for line in lines if line not in text.splitlines()]
-    if additions:
-        text += ("" if not text or text.endswith("\n") else "\n") + "\n".join(additions) + "\n"
-    return text.encode("utf-8")
-
-
-def agents_text(project):
-    content = project.read(AGENTS)
-    if content is None:
-        return ""
-    try:
-        return content.decode("utf-8-sig")
-    except UnicodeError as error:
-        raise DiagnosticError("CONFIG_INVALID", "AGENTS.md must contain UTF-8 text.") from error
-
-
-def managed_agents_block(text):
-    blocks = AGENTS_PATTERN.findall(text)
-    if len(blocks) > 1:
-        raise DiagnosticError("CONFIG_INVALID", "AGENTS.md contains multiple MemWeave managed blocks.")
-    if not blocks:
-        if "memweave:begin" in text or "memweave:end" in text:
-            raise DiagnosticError("CONFIG_INVALID", "AGENTS.md contains an incomplete MemWeave managed block.")
-        return None
-    return blocks[0]
-
-
-def canonical_agents_block(block):
-    return block.replace("\r\n", "\n").strip()
-
-
 def merged_agents(project):
-    text = agents_text(project)
-    existing = managed_agents_block(text)
-    newline = "\r\n" if "\r\n" in text else "\n"
-    block = AGENTS_BLOCK.replace("\n", newline)
-    if existing is not None:
-        return AGENTS_PATTERN.sub(lambda _: block, text, count=1)
-    if text and not text.endswith(("\n", "\r")):
-        text += newline
-    if text and not text.endswith(newline * 2):
-        text += newline
-    return text + block
+    return merge_managed_block(project, AGENTS, AGENTS_BLOCK, AGENTS)
+
+
+def validate_agents_block(project, manifest):
+    """Refuse to overwrite an AGENTS.md block the user edited or removed."""
+    previous = manifest.get("resources", {}).get(AGENTS, {}).get("sha256")
+    validate_managed_block(project, AGENTS, AGENTS_BLOCK, previous, AGENTS)
 
 
 def installation_plan(project, home, toolset, manifest):
@@ -228,26 +178,12 @@ def installation_plan(project, home, toolset, manifest):
             hooks[event] = retained
         else:
             hooks.pop(event, None)
-    skill = files("memweave").joinpath("skills", "memweave-continuity", "SKILL.md").read_bytes()
+    skill = packaged_skill_bytes()
     current = project.read(SKILL)
     previous_hash = manifest.get("resources", {}).get(SKILL, {}).get("sha256")
     if current is not None and current != skill and fingerprint(current) != previous_hash:
         raise DiagnosticError("SETUP_CONFLICT", "Skill was modified; preserve and merge it before setup.")
-    current_agents = agents_text(project)
-    current_block = managed_agents_block(current_agents)
-    previous_agents_hash = manifest.get("resources", {}).get(AGENTS, {}).get("sha256")
-    if current_block is not None:
-        canonical = canonical_agents_block(current_block)
-        if canonical != AGENTS_BLOCK and fingerprint(canonical.encode("utf-8")) != previous_agents_hash:
-            raise DiagnosticError(
-                "SETUP_CONFLICT",
-                "Managed AGENTS.md block was modified; preserve and merge it before setup.",
-            )
-    elif previous_agents_hash:
-        raise DiagnosticError(
-            "SETUP_CONFLICT",
-            "Managed AGENTS.md block was removed; restore it or remove its manifest entry before setup.",
-        )
+    validate_agents_block(project, manifest)
     merged_agents_content = merged_agents(project)
     desired = {
         CONFIG: tomlkit.dumps(config).encode("utf-8"),
@@ -334,13 +270,12 @@ def check_codex(root, home=None, probe=False):
             not owns_hook(group) or group in expected.get(event, [])
             for event, groups in hooks.items() for group in groups
         ), "受管 Hook 定义完整且匹配当前安装。")
-        skill = files("memweave").joinpath("skills", "memweave-continuity", "SKILL.md").read_bytes()
+        skill = packaged_skill_bytes()
         check("skill", project.read(SKILL) == skill, "当前 Skill 存在且与包内资源一致。")
-        current_block = managed_agents_block(agents_text(project))
+        block = extract_managed_block(read_utf8_text(project, AGENTS, AGENTS), AGENTS)
         check(
             "agents",
-            current_block is not None
-            and canonical_agents_block(current_block) == AGENTS_BLOCK,
+            block is not None and canonical_block(block) == AGENTS_BLOCK,
             "AGENTS.md 必须包含受管的首轮 workspace_prepare 指令。",
         )
         if manifest:

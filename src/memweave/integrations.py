@@ -98,7 +98,7 @@ def client_configuration(client: str, kind: str, home: Path, toolset: str | None
                 command = shlex.join(arguments)
             hooks[event] = [{"command": command}]
         return json.dumps({"version": 1, "hooks": hooks}, ensure_ascii=False, indent=2)
-    if client in ("cursor", "devin", "generic"):
+    if client in ("cursor", "devin", "claude-code", "generic"):
         return json.dumps({"mcpServers": {"memweave": server}}, ensure_ascii=False, indent=2)
     return "\n".join([
         "[mcp_servers.memweave]",

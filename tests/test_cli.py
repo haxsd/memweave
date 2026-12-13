@@ -230,6 +230,31 @@ class CliTests(unittest.TestCase):
                 )
         self.assertEqual(json.loads(self.command("doctor").stdout)["data"]["hook_receipt_count"], 0)
 
+    def test_claude_code_config_setup_and_check_work_via_cli(self):
+        configured = self.command("config", "--client", "claude-code")
+        self.assertEqual(configured.returncode, 0, configured.stderr)
+        server = json.loads(configured.stdout)["mcpServers"]["memweave"]
+        self.assertEqual(server["args"], ["-m", "memweave", "serve", "--home", str(self.home)])
+        self.assertFalse(self.home.exists())
+
+        project_root = Path(self.temporary.name) / "claude-proj"
+        project_root.mkdir()
+        installed = self.command(
+            "setup", "--client", "claude-code", "--root", str(project_root), "--json",
+        )
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        data = json.loads(installed.stdout)["data"]
+        self.assertEqual(data["state"], "installed")
+        self.assertEqual(data["client"], "claude-code")
+        self.assertTrue((project_root / "CLAUDE.md").is_file())
+        self.assertTrue((project_root / ".mcp.json").is_file())
+
+        checked = self.command(
+            "check", "--client", "claude-code", "--root", str(project_root), "--json",
+        )
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertEqual(json.loads(checked.stdout)["data"]["state"], "ready")
+
     def test_serve_requires_an_initialized_home_and_keeps_stdout_clean(self):
         completed = self.command("serve")
         self.assertEqual(completed.returncode, 1)

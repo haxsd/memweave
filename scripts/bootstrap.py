@@ -1,4 +1,4 @@
-import argparse
+﻿import argparse
 import json
 import os
 import subprocess
@@ -25,7 +25,7 @@ def configure_pipe_encoding() -> None:
 def main():
     configure_pipe_encoding()
     parser = argparse.ArgumentParser(description="Install MemWeave and configure one existing Agent workspace.")
-    parser.add_argument("--client", choices=("cursor", "codex", "devin"), required=True)
+    parser.add_argument("--client", choices=("cursor", "codex", "devin", "claude-code"), required=True)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--home", type=Path)
     parser.add_argument("--dry-run", action="store_true")
@@ -37,7 +37,7 @@ def main():
             raise ValueError("需要 Python 3.12+，请安装后重新执行。")
         source = Path(__file__).resolve().parents[1]
         metadata = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8"))
-        if metadata.get("project", {}).get("name") != "memweave":
+        if metadata.get("project", {}).get("name") not in ("memweave", "memweave-mcp"):
             raise ValueError("请在完整 MemWeave 克隆中运行 scripts/bootstrap.py。")
         root = arguments.root.expanduser()
         if not root.is_absolute() or not root.is_dir():
