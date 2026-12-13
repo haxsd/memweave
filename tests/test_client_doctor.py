@@ -22,10 +22,11 @@ class ClientDoctorTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name) / "project"
+        base = Path(self.temporary.name).resolve()
+        self.root = base / "project"
         self.root.mkdir()
-        self.home = Path(self.temporary.name) / "memory home"
-        self.global_base = Path(self.temporary.name) / "global"
+        self.home = base / "memory home"
+        self.global_base = base / "global"
         self.global_base.mkdir()
 
     def snapshot(self):
@@ -139,7 +140,7 @@ class ClientDoctorTests(unittest.TestCase):
         self.assertEqual(scopes, {"global", "project"})
 
     def test_fix_continues_when_one_project_root_is_unwritable(self):
-        bad = Path(self.temporary.name) / "bad project"
+        bad = Path(self.temporary.name).resolve() / "bad project"
         bad.mkdir()
         for root in (self.root, bad):
             setup_cursor(root, self.home)

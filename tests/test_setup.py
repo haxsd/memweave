@@ -14,9 +14,10 @@ class SetupTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name) / "项目 ' root"
+        base = Path(self.temporary.name).resolve()
+        self.root = base / "项目 ' root"
         self.root.mkdir()
-        self.home = Path(self.temporary.name) / "memory home"
+        self.home = base / "memory home"
         self.cursor = self.root / ".cursor"
 
     def command(self, command, *arguments, success=True):

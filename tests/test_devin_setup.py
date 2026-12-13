@@ -18,10 +18,11 @@ class DevinSetupTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name) / "Devin ' project"
+        base = Path(self.temporary.name).resolve()
+        self.root = base / "Devin ' project"
         self.root.mkdir()
-        self.home = Path(self.temporary.name) / "memory ' home"
-        self.global_base = Path(self.temporary.name) / "global-user"
+        self.home = base / "memory ' home"
+        self.global_base = base / "global-user"
         self.global_base.mkdir()
         self.devin = self.root / ".devin"
         self.config = devin_config_path(self.global_base)

@@ -51,7 +51,7 @@ class ServerStartupTests(unittest.TestCase):
         tools_json = json.dumps(
             [tool.model_dump(by_alias=True) for tool in tools], ensure_ascii=False,
         )
-        skill = packaged_skill_bytes().decode("utf-8")
+        skill = packaged_skill_bytes().decode("utf-8").replace("\r\n", "\n")
         cursor_text = cursor_rule("D:/project").decode("utf-8")
         devin_text = devin_rule("D:/project").decode("utf-8")
         self.assertEqual(len(tools), UNIVERSAL_TOOL_COUNT)

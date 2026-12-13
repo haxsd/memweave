@@ -16,9 +16,10 @@ class CodexHookTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name) / "project"
+        base = Path(self.temporary.name).resolve()
+        self.root = base / "project"
         self.root.mkdir()
-        self.home = Path(self.temporary.name) / "home"
+        self.home = base / "home"
         self.service = Service(self.home)
         self.service.initialize()
         self.project = self.call("project_register", root=str(self.root), name="test", operation_id="project")
@@ -290,7 +291,7 @@ class CodexHookTests(unittest.TestCase):
 
     def test_compaction_ignores_foreign_project_task_binding(self):
         task = self.task()
-        foreign_root = Path(self.temporary.name) / "foreign"
+        foreign_root = Path(self.temporary.name).resolve() / "foreign"
         foreign_root.mkdir()
         project = self.call(
             "project_register", root=str(foreign_root), name="Foreign project",

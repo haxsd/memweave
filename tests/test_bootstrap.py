@@ -10,9 +10,10 @@ class BootstrapTests(unittest.TestCase):
     def test_dry_run_is_read_only_and_preserves_argument_boundaries(self):
         script = Path(__file__).resolve().parents[1] / "scripts/bootstrap.py"
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / "项目 ' root"
+            base = Path(directory).resolve()
+            root = base / "项目 ' root"
             root.mkdir()
-            home = Path(directory) / "memory home"
+            home = base / "memory home"
             for client in ("codex", "cursor", "devin", "claude-code"):
                 with self.subTest(client=client):
                     completed = subprocess.run(

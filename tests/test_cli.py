@@ -15,7 +15,7 @@ class CliTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.home = Path(self.temporary.name) / "织忆 ' memory home"
+        self.home = Path(self.temporary.name).resolve() / "织忆 ' memory home"
         self.environment = {**os.environ, "PYTHONUTF8": "1"}
 
     def command(self, *arguments, input_text=None):
@@ -237,7 +237,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(server["args"], ["-m", "memweave", "serve", "--home", str(self.home)])
         self.assertFalse(self.home.exists())
 
-        project_root = Path(self.temporary.name) / "claude-proj"
+        project_root = Path(self.temporary.name).resolve() / "claude-proj"
         project_root.mkdir()
         installed = self.command(
             "setup", "--client", "claude-code", "--root", str(project_root), "--json",
