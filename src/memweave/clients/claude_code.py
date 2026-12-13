@@ -25,7 +25,9 @@ from memweave.clients.base import (
     read_utf8_text,
     validate_managed_block,
 )
-from memweave.diagnostics import CLIENT_BOOTSTRAP_CHANNELS, DiagnosticError, Diagnostics
+from memweave.diagnostics import (
+    CLIENT_BOOTSTRAP_CHANNELS, UNIVERSAL_TOOL_COUNT, DiagnosticError, Diagnostics,
+)
 from memweave.installation import (
     ProjectFiles,
     apply_plan,
@@ -59,7 +61,7 @@ CHECK_FIX = "检查并保留自定义内容后，运行 memweave setup --client 
 def report(project, home, toolset=None, **fields):
     return dict(
         version=__version__, client=CLIENT, root=str(project.root), home=str(home),
-        toolset="universal", tool_count=22,
+        toolset="universal", tool_count=UNIVERSAL_TOOL_COUNT,
         bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS[CLIENT],
         protocol_verification="not_run", desktop_verification="unverified",
         required_actions=list(REQUIRED_ACTIONS), **fields,

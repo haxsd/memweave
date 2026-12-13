@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from memweave.diagnostics import DiagnosticError
+from memweave.diagnostics import DiagnosticError, UNIVERSAL_TOOL_COUNT
 from memweave.devin_installation import (
     RULE, SKILL, check_devin, devin_config_path, setup_devin,
 )
@@ -225,7 +225,7 @@ class DevinSetupTests(unittest.TestCase):
         self.assertTrue(self.local_config.is_file())
         checked = self.command("check")["data"]
         self.assertEqual(checked["state"], "ready")
-        self.assertEqual(checked["tool_count"], 22)
+        self.assertEqual(checked["tool_count"], UNIVERSAL_TOOL_COUNT)
 
         completed = subprocess.run(
             [

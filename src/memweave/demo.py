@@ -84,18 +84,6 @@ async def run_demo(home: Path, root: Path) -> dict:
                        operation_id=prefix + "-forget")
             after = await call(host_b, "memory_search", project_id=project_id, query="临时遗忘")
             forgotten = not any(item["id"] == disposable["id"] for item in after["items"])
-            scanned = await call(host_b, "project_scan", project_id=project_id, operation_id=prefix + "-scan")
-            graph = await call(host_b, "graph_query", project_id=project_id, query="README.md", limit=100)
-            source = next((node for node in graph["nodes"] if node["type"] == "file"), None)
-            architecture_id = None
-            if source:
-                evidence = await call(host_b, "evidence_read", project_id=project_id, path=source["path"], max_chars=1000)
-                architecture = await call(host_b, "graph_write", project_id=project_id,
-                                          title="【演示】项目说明的来源", body="宿主记录项目说明文件的证据与结构关联；不代表自动语义理解。",
-                                          sources=[f"{evidence['path']}|{evidence['hash']}"],
-                                          relations=["self|file:" + evidence["path"] + "|documented_by"],
-                                          operation_id=prefix + "-architecture")
-                architecture_id = architecture["id"]
             phase = await call(
                 host_b, "task_phase_close", task_id=task_id,
                 expected_revision=restored["revision"], expected_etag=restored["etag"],
@@ -114,6 +102,22 @@ async def run_demo(home: Path, root: Path) -> dict:
             await call(host_b, "memory_review_complete", task_id=task_id, expected_revision=closed["revision"],
                        expected_etag=closed["etag"], memory_ids=[memory["id"]],
                        summary="演示流程已保存并修订一条带任务来源的经验。", operation_id=prefix + "-review")
+    # Project scanning and the architecture graph are CLI/Web-UI capabilities,
+    # not part of the 17-tool agent surface; the demo exercises them directly.
+    with Service(home) as service:
+        scanned = service.project_scan(project_id, prefix + "-scan")
+        graph = service.graph_query(project_id, query="README.md", limit=100)
+        architecture_id = None
+        source = next((node for node in graph["nodes"] if node["type"] == "file"), None)
+        if source:
+            evidence = service.evidence_read(project_id, source["path"], max_chars=1000)
+            architecture = service.graph_write(
+                project_id, prefix + "-architecture", "【演示】项目说明的来源",
+                "宿主记录项目说明文件的证据与结构关联；不代表自动语义理解。",
+                [{"path": evidence["path"], "hash": evidence["hash"]}],
+                [{"source": "self", "target": "file:" + evidence["path"], "relation": "documented_by"}],
+            )
+            architecture_id = architecture["id"]
     return result({
         "verification_source": "sdk_stdio", "desktop_verification": "unverified",
         "project_id": project_id, "task_id": task_id, "memory_id": memory["id"],

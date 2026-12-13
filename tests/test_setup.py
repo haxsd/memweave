@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from memweave.diagnostics import UNIVERSAL_TOOL_COUNT
+
 
 class SetupTests(unittest.TestCase):
     def setUp(self):
@@ -85,7 +87,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(snapshot, self.snapshot())
         healthy = self.command("check")["data"]
         self.assertEqual(healthy["state"], "ready")
-        self.assertEqual(healthy["tool_count"], 22)
+        self.assertEqual(healthy["tool_count"], UNIVERSAL_TOOL_COUNT)
         self.assertEqual(healthy["desktop_verification"], "unverified")
         self.assertEqual(healthy["bootstrap_channel"], "always_on_rule+lifecycle_hooks_best_effort")
         self.assertIn("同一项目后续会话", " ".join(healthy.get("required_actions", [])))
@@ -126,7 +128,7 @@ class SetupTests(unittest.TestCase):
         self.command("setup")
         hooks = json.loads((self.cursor / "hooks.json").read_text())
         self.assertEqual(len(hooks["hooks"]["stop"]), 1)
-        self.assertEqual(self.command("check")["data"]["tool_count"], 22)
+        self.assertEqual(self.command("check")["data"]["tool_count"], UNIVERSAL_TOOL_COUNT)
 
     def test_modified_skill_is_preserved_and_update_conflicts_before_config_writes(self):
         self.command("setup")
@@ -214,7 +216,7 @@ class SetupTests(unittest.TestCase):
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertIn(str(self.root), completed.stdout)
-            self.assertIn("22", completed.stdout)
+            self.assertIn(str(UNIVERSAL_TOOL_COUNT), completed.stdout)
             self.assertFalse(completed.stdout.lstrip().startswith("{"))
 
     def test_update_reuses_recorded_home_and_refreshes_old_resource_version(self):

@@ -11,7 +11,9 @@ from uuid import uuid4
 from filelock import FileLock, Timeout
 
 from memweave import __version__
-from memweave.diagnostics import CLIENT_BOOTSTRAP_CHANNELS, DiagnosticError, Diagnostics
+from memweave.diagnostics import (
+    CLIENT_BOOTSTRAP_CHANNELS, UNIVERSAL_TOOL_COUNT, DiagnosticError, Diagnostics,
+)
 from memweave.integrations import (
     CURSOR_HOOK_EVENTS, CURSOR_LEGACY_HOOK_EVENTS, client_configuration, server_command,
 )
@@ -108,16 +110,13 @@ def selected_home(home, manifest):
 
 
 STARTUP_FALLBACK = (
-    "- 会话开始、压缩、重连或长上下文后，如果本回合没有看到 MemWeave 启动块，"
-    "不要假设“没有任务”，也不要等待 Hook；先确认当前工具列表，再调用 "
-    "memweave_system_status → memweave_workspace_prepare（必要时 task_read 当前任务），"
-    "然后核对实际文件/测试，再继续。\n"
+    "- 如果本回合没有看到 MemWeave 启动块，不要假设没有任务或等待 Hook：确认工具列表，"
+    "再 system_status → workspace_prepare（必要时 task_read 当前任务），核对实际文件/测试后继续。\n"
 )
 
 CORRECTION_CHECKPOINT = (
-    "- 用户纠正、取消旧决定或新证据推翻当前方案时，先对比当前目标和验收："
-    "同一目标内先写检查点，替换旧结论和下一步；目标变了就关闭或取消旧任务并新建，"
-    "不要静默继续；记录纠正后，再修正受影响的长期知识。\n"
+    "- 用户纠正、取消旧决定或新证据推翻当前方案时，先对比目标与验收：同一目标内写检查点替换旧结论；"
+    "目标变了就关闭旧任务并新建，再修正受影响的知识。\n"
 )
 
 
@@ -126,41 +125,27 @@ def rule_text(root):
         "---\ndescription: MemWeave 项目记忆与接续。\nalwaysApply: true\n---\n\n"
         "# MemWeave\n\n"
         f"- 项目根目录为 `{root}`，遵守项目及子项目已有规则。\n"
-        "- MemWeave 的 22 工具核心、任务与知识模型、项目身份与客户端无关；Cursor 的项目资源和 Hook "
+        f"- MemWeave 的 {UNIVERSAL_TOOL_COUNT} 工具核心、任务与知识模型、项目身份与客户端无关；Cursor 的项目资源和 Hook "
         "只是适配。本 always-on Rule 是必需的启动通道，sessionStart Hook 只是 best-effort，不能替代本 Rule；"
         "仅出现 memweave_* 工具而没有本 Rule 时，不算完整接入。这不是额外功能层级。\n"
-        "- 每次新会话首次接续、创建任务或首次完成 MemWeave 工具调用后，在面向用户的回复开头"
-        "显示一行 `MemWeave · 任务 <id> · <下一步>`；没有任务时显示 `MemWeave · 尚未建立任务`。"
-        "不要每轮重复。\n"
-        "- 宿主可能给工具名加前缀（Cursor 常见 "
-        "`project-0-<project>-memweave-memweave_*`）；判断可用性时看完整名称是否以 "
-        "memweave_system_status / memweave_workspace_prepare 结尾，调用时使用列表中的完整名称。"
+        "- 首次接续或新建任务后在回复开头显示一行 `MemWeave · 任务 <id> · <下一步>`；"
+        "无任务时显示 `MemWeave · 尚未建立任务`，不要每轮重复。\n"        "- 宿主可能给工具名加前缀；按完整名称是否以 memweave_system_status / "
+        "memweave_workspace_prepare 结尾判断可用性，调用时用完整名称，"
         "不要把“裸名未出现”误判为 MCP 未加载。\n"
-        "- 任何状态、接续或“做到哪一步/下一步做什么”请求，以及首轮/恢复路径，必须先确认当前工具列表已出现 "
-        "memweave_system_status → memweave_workspace_prepare（必要时再 memweave_task_read 当前任务）再调用；"
-        "若当前工具列表尚未出现 memweave_workspace_prepare，不得凭本规则凭空发起工具调用，"
-        "直接说明 MCP 尚未加载或仍在重连，等工具出现后再调用。在 prepare/reboot 给出唯一下一步之前，"
-        "禁止打开 PLAN.md、全仓搜索、project_scan 或大范围 graph 扫描，也不得用 CLI/Python 绕过 MCP 硬门，"
-        "不得创建、编辑或删除文件。必须先 prepare（inspect/new/resume）；未 prepare 前其他项目工具返回 PREPARE_REQUIRED。"
-        "实施任务同样先 prepare；意图或任务归属有歧义时不按最近时间猜测。"
-        "active 项目经验、用户偏好和知识索引默认注入，默认上下文预算 32000 字符、上限 64000；"
-        "低预算时知识索引先让位于当前任务和开放 WorkUnit；"
-        "闭环健康用 system_status.knowledge_loop 查看，知识总数不能代替注入和复用证据。"
-        "默认删除，不默认保留：只有跨任务稳定、删掉会明显更容易重复犯错且有证据的约束才晋升；"
-        "保留后必须重写为单一、可执行的不变量；任务进度、版本快照和实现细节留在任务记录，零条结果是正常结果。\n"
-        + STARTUP_FALLBACK +
+        "- 任何状态、接续请求和首轮/恢复路径，必须先确认当前工具列表已出现 "
+        "memweave_system_status → memweave_workspace_prepare（必要时 task_read）再调用；"
+        "尚未出现时不得凭本规则凭空发起工具调用。prepare 给出唯一下一步之前，"
+        "禁止打开 PLAN.md、全仓搜索或大范围结构扫描，不得用 CLI/Python 绕过 MCP 硬门，"
+        "未 prepare 前其他项目工具返回 PREPARE_REQUIRED。\n"
+        "- 默认删除，不默认保留：只晋升跨任务稳定、删掉会明显更容易重复犯错的约束，"
+        "并重写为单一不变量；任务进度、版本快照留在任务记录。状态、接续先用 reboot 摘要与 task_read。\n"        + STARTUP_FALLBACK +
         CORRECTION_CHECKPOINT +
-        "- Hook 只负责会话开始、结束与中断清理；原话检索、任务绑定和检查点维护直接使用常驻 MCP，"
-        "不要依赖逐次编辑或逐次工具调用的独立 Hook 进程。"
-        "Cursor 没有 MemWeave 压缩 Hook；长上下文后的自动恢复依赖本 Rule 的首轮回退和主动检查点，"
-        "不声称与有 Hook 的宿主完全等价。\n"
-        "- 同一请求内的非破坏性步骤要连续完成，不因完成一个子步骤或保存检查点就交回控制权，"
-        "也不要把中间汇报当成结束本轮的理由。只有请求完成、真实阻塞、必须决策或破坏性操作才返回；"
-        "检查点和知识维护应静默执行，不向用户请求例行批准。\n"
-        "- 按 .cursor/skills/memweave-continuity/SKILL.md 在重要发现、失败、阶段变化和验证后"
-        "保存检查点，结束后核对验收并提炼，后续相关工作核对来源后复用；工具分 首轮/续写/少用。\n"
-        "- 当前用户要求优先；不保存凭据或完整对话，不把未运行的验证标为通过。"
-        "Hook 提示不能代替实际写入。日常维护尽量安静，不要求用户打开管理页。\n"
+        "- Hook 只做会话开始/结束与中断清理；检索与检查点直接用常驻 MCP。"
+        "Cursor 没有压缩 Hook，恢复依赖首轮回退，不声称与有 Hook 的宿主完全等价。\n"
+        "- 同一请求内的非破坏性步骤要连续完成，不因完成一个子步骤或保存检查点就交回控制权；"
+        "只有完成、真实阻塞、必须决策或破坏性操作才返回，检查点静默维护。\n"
+        "- 按 .cursor/skills/memweave-continuity/SKILL.md 在重要发现、失败和验证后写检查点；"
+        "当前用户要求优先；不保存凭据或完整对话，不把未运行的验证标为通过。\n"
     ).encode("utf-8")
 
 
@@ -337,7 +322,7 @@ def setup_cursor(root, home=None, toolset=None):
     except Timeout as error:
         raise DiagnosticError("LOCK_BUSY", "Another setup is running; retry after it finishes.") from error
     return dict(state="installed" if plan else "up_to_date", version=__version__, root=str(project.root),
-                home=str(home), toolset=UNIVERSAL_TOOLSET, tool_count=22,
+                home=str(home), toolset=UNIVERSAL_TOOLSET, tool_count=UNIVERSAL_TOOL_COUNT,
                 bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS["cursor"],
                 changed_files=list(plan), backup_directory=backup, desktop_verification="unverified")
 
@@ -459,7 +444,7 @@ def check_installation(root, home=None, probe=False):
     output = dict(state="ready" if all(item["state"] == "ok" for item in checks) else "needs_attention",
                   version=__version__, root=str(project.root), home=str(home) if home else None,
                   toolset=UNIVERSAL_TOOLSET if "manifest" in locals() and manifest else None,
-                  tool_count=22,
+                  tool_count=UNIVERSAL_TOOL_COUNT,
                   bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS["cursor"],
                   checks=checks, protocol_verification="not_run", desktop_verification="unverified",
                   required_actions=[

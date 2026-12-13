@@ -11,7 +11,7 @@ from pathlib import Path
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 
-from memweave.diagnostics import Diagnostics
+from memweave.diagnostics import Diagnostics, UNIVERSAL_TOOL_COUNT
 from memweave.integrations import server_command
 
 
@@ -127,10 +127,14 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
             ) as client:
                 tools = (await client.list_tools()).tools
                 names = {tool.name for tool in tools}
-                self.assertEqual(len(tools), 22)
+                self.assertEqual(len(tools), UNIVERSAL_TOOL_COUNT)
                 self.assertNotIn("memweave_knowledge_index", names)
-                # context_get is a diagnostic/CLI-only tool, not part of the 22-tool agent surface.
-                self.assertNotIn("memweave_context_get", names)
+                # context_get, project_scan and the graph tools are CLI/Web-UI or
+                # diagnostic-only; they are not part of the 17-tool agent surface.
+                for hidden in (
+                    "memweave_context_get", "memweave_project_scan", "memweave_graph_query",
+                ):
+                    self.assertNotIn(hidden, names)
                 prepare = next(item for item in tools if item.name == "memweave_workspace_prepare")
                 schema = prepare.model_dump(by_alias=True)["inputSchema"]
                 flag = schema["properties"]["include_knowledge_index"]

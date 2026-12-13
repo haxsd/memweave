@@ -12,7 +12,9 @@ from memweave.clients.base import (
     is_sha256, merge_managed_block, merged_ignore, packaged_skill_bytes, read_utf8_text,
     validate_managed_block,
 )
-from memweave.diagnostics import CLIENT_BOOTSTRAP_CHANNELS, DiagnosticError, Diagnostics
+from memweave.diagnostics import (
+    CLIENT_BOOTSTRAP_CHANNELS, UNIVERSAL_TOOL_COUNT, DiagnosticError, Diagnostics,
+)
 from memweave.installation import (
     ProjectFiles, apply_plan, fingerprint, json_bytes, probe_installation, selected_home,
 )
@@ -43,7 +45,7 @@ REQUIRED_ACTIONS = [
 def report(project, home, toolset=None, **fields):
     return dict(
         version=__version__, client="codex", root=str(project.root), home=str(home),
-        toolset="universal", tool_count=22,
+        toolset="universal", tool_count=UNIVERSAL_TOOL_COUNT,
         bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS["codex"],
         protocol_verification="not_run", desktop_verification="unverified",
         hook_trust="requires_host_review", required_actions=list(REQUIRED_ACTIONS), **fields,

@@ -9,7 +9,9 @@ from uuid import uuid4
 from filelock import FileLock, Timeout
 
 from memweave import __version__
-from memweave.diagnostics import CLIENT_BOOTSTRAP_CHANNELS, DiagnosticError, Diagnostics
+from memweave.diagnostics import (
+    CLIENT_BOOTSTRAP_CHANNELS, UNIVERSAL_TOOL_COUNT, DiagnosticError, Diagnostics,
+)
 from memweave.installation import (
     ProjectFiles, CORRECTION_CHECKPOINT, STARTUP_FALLBACK, apply_plan, fingerprint,
     json_bytes, merged_ignore, probe_installation, replace_file, selected_home,
@@ -58,7 +60,7 @@ def manifest_scope(manifest):
 def report(project, home, mcp_scope=DEFAULT_MCP_SCOPE, **fields):
     return dict(
         version=__version__, client="devin", root=str(project.root), home=str(home),
-        toolset="universal", tool_count=22, mcp_scope=mcp_scope,
+        toolset="universal", tool_count=UNIVERSAL_TOOL_COUNT, mcp_scope=mcp_scope,
         bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS["devin"],
         protocol_verification="not_run", desktop_verification="unverified",
         hooks_installed=False, required_actions=list(REQUIRED_ACTIONS), **fields,
@@ -70,42 +72,26 @@ def rule_text(root):
         "---\ndescription: MemWeave 项目记忆与接续。\ntrigger: always_on\n---\n\n"
         "# MemWeave\n\n"
         f"- 项目根目录为 `{root}`，遵守项目及子项目已有规则。\n"
-        "- MemWeave 的 22 工具核心、任务与知识模型、项目身份与其他 MCP 客户端相同；"
-        "本 always-on Rule 是 Devin 的启动通道，负责要求首轮调用 workspace_prepare。"
-        "Devin 没有生命周期 Hook，因此没有自动上下文注入或压缩快照；核心相同，"
-        "但自动恢复能力弱于有 Hook 的宿主，必须靠 always-on Rule 首轮回退。\n"
-        "- 每次新会话首次接续、创建任务或首次完成 MemWeave 工具调用后，在面向用户的回复开头"
-        "显示一行 `MemWeave · 任务 <id> · <下一步>`；没有任务时显示 `MemWeave · 尚未建立任务`。"
-        "不要每轮重复。\n"
-        "- 宿主可能给工具名加前缀（Cursor 常见 "
-        "`project-0-<project>-memweave-memweave_*`）；判断可用性时看完整名称是否以 "
-        "memweave_system_status / memweave_workspace_prepare 结尾，调用时使用列表中的完整名称。"
-        "不要把“裸名未出现”误判为 MCP 未加载。\n"
-        "- 任何状态、接续或“做到哪一步/下一步做什么”请求，以及首轮/恢复路径，必须先确认当前工具列表已出现 "
-        "memweave_system_status → memweave_workspace_prepare（必要时再 memweave_task_read 当前任务）再调用；"
-        "若当前工具列表尚未出现 memweave_workspace_prepare，不得凭本规则凭空发起工具调用，"
-        "直接说明 MCP 尚未加载或仍在重连，等工具出现后再调用。在 prepare/reboot 给出唯一下一步之前，"
-        "禁止打开 PLAN.md、全仓搜索、project_scan 或大范围 graph 扫描，也不得用 CLI/Python 绕过 MCP 硬门，"
-        "不得创建、编辑或删除文件。必须先 prepare（inspect/new/resume）；未 prepare 前其他项目工具返回 PREPARE_REQUIRED。"
-        "实施任务同样先 prepare；意图或任务归属有歧义时不按最近时间猜测。"
-        "active 项目经验、用户偏好和知识索引默认注入，默认上下文预算 32000 字符、上限 64000；"
-        "低预算时知识索引先让位于当前任务和开放 WorkUnit；"
-        "闭环健康用 system_status.knowledge_loop 查看，知识总数不能代替注入和复用证据。"
-        "默认删除，不默认保留：只有跨任务稳定、删掉会明显更容易重复犯错且有证据的约束才晋升；"
-        "保留后必须重写为单一、可执行的不变量；任务进度、版本快照和实现细节留在任务记录，零条结果是正常结果。\n"
+        f"- MemWeave 的 {UNIVERSAL_TOOL_COUNT} 工具核心、任务与知识模型、项目身份与其他 MCP 客户端相同；"
+        "本 always-on Rule 就是会话启动指令通道：Devin 没有生命周期 Hook，核心相同，"
+        "但自动恢复能力弱于有 Hook 的宿主，必须靠首轮回退。\n"
+        "- 首次接续、新建任务或首次完成 MemWeave 工具调用后，在回复开头显示一行"
+        "`MemWeave · 任务 <id> · <下一步>`；无任务时显示 `MemWeave · 尚未建立任务`，不要每轮重复。\n"
+        "- 宿主可能给工具名加前缀；按完整名称是否以 memweave_system_status / "
+        "memweave_workspace_prepare 结尾判断可用性，不要把“裸名未出现”误判为 MCP 未加载。\n"
+        "- 首轮与恢复路径必须先确认当前工具列表已出现 memweave_system_status → "
+        "memweave_workspace_prepare（必要时 task_read）再调用；尚未出现时不得凭空发起工具调用。"
+        "prepare 给出唯一下一步之前禁止打开 PLAN.md、全仓搜索或大范围结构扫描，"
+        "不得用 CLI/Python 绕过 MCP 硬门，未 prepare 前其他项目工具返回 PREPARE_REQUIRED。\n"
         + STARTUP_FALLBACK +
         CORRECTION_CHECKPOINT +
-        "- Devin 不注册 MemWeave 生命周期 Hook；本 always-on Rule 就是会话启动指令通道。"
-        "仅出现 memweave_* 工具而没有本 Rule 时，不算完整启动。"
-        "Devin 不提供压缩快照，每次新会话和恢复仍通过常驻 MCP 的首轮 workspace_prepare 完成，"
-        "不声称已经自动接续。\n"
-        "- 同一请求内的非破坏性步骤要连续完成，不因完成一个子步骤或保存检查点就交回控制权，"
-        "也不要把中间汇报当成结束本轮的理由。只有请求完成、真实阻塞、必须决策或破坏性操作才返回；"
-        "检查点和知识维护应静默执行，不向用户请求例行批准。\n"
-        "- 按 .devin/skills/memweave-continuity/SKILL.md 在重要发现、失败、阶段变化和验证后"
-        "保存检查点，结束后核对验收并提炼，后续相关工作核对来源后复用；工具分 首轮/续写/少用。\n"
-        "- 当前用户要求优先；不保存凭据或完整对话，不把未运行的验证标为通过。"
-        "日常维护尽量安静，不要求用户打开管理页。\n"
+        "- 仅出现 memweave_* 工具而没有本 Rule 时，不算完整启动；Devin 不提供压缩快照，"
+        "恢复仍靠首轮 workspace_prepare，不声称已经自动接续。\n"
+        "- 非破坏性步骤要连续完成，不因完成一个子步骤或保存检查点就交回控制权；"
+        "只给检查点静默维护，不请求例行批准。\n"
+        "- 按 .devin/skills/memweave-continuity/SKILL.md 在重要发现、失败、阶段变化和验证后写检查点；"
+        "默认删除，不默认保留，只晋升跨任务稳定不变量，任务进度与版本快照留在任务记录。\n"
+        "- 当前用户要求优先；不保存凭据或完整对话，不把未运行的验证标为通过。\n"
     ).encode("utf-8")
 
 

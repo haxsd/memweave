@@ -105,7 +105,7 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 1. 让用户重载客户端；Cursor/Devin/Claude Code 还需要确认 MCP 已启用（Claude Code 首次需要批准项目级 `.mcp.json`）。
 2. 检查工具列表里出现 `memweave_*`；不要因为缺少裸名就判断 MCP 未加载。
 3. 在真实项目请求中先读 `memweave_system_status`，再调用 `memweave_workspace_prepare(root=..., intent="inspect")`。
-4. 确认版本、记忆库、项目身份和 22 工具。
+4. 确认版本、记忆库、项目身份和 17 工具。
 5. 明确报告：已验证什么、未验证什么、哪些需要用户重载或手工确认。
 
 部分宿主会给 MCP 工具名加服务前缀，Cursor 常见格式是 `project-0-<project>-memweave-memweave_*`；应按完整名称的后缀识别，调用时使用工具列表里的完整名称。

@@ -19,6 +19,10 @@ CLIENT_BOOTSTRAP_CHANNELS = {
     "generic": "manual_host_instruction_required",
 }
 
+# One default agent surface for every host; stays a single source of truth so the
+# adapters, CLI reports and server instructions cannot drift apart.
+UNIVERSAL_TOOL_COUNT = 17
+
 
 class DiagnosticError(Exception):
     def __init__(self, code: str, message: str):
