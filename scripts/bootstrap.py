@@ -7,7 +7,23 @@ import tomllib
 from pathlib import Path
 
 
+def configure_pipe_encoding() -> None:
+    """Make machine-readable output independent of the Windows code page.
+
+    Agents and tests normally run this script with ``capture_output=True``,
+    which gives the process a pipe instead of a console.  Python chooses the
+    locale code page (for example cp936) for that pipe, while callers decode
+    JSON as UTF-8.  Reconfigure only non-interactive streams so an interactive
+    legacy console keeps its local encoding, but redirected or captured output
+    always follows the documented UTF-8 JSON contract.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and not stream.isatty() and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main():
+    configure_pipe_encoding()
     parser = argparse.ArgumentParser(description="Install MemWeave and configure one existing Agent workspace.")
     parser.add_argument("--client", choices=("cursor", "codex", "devin"), required=True)
     parser.add_argument("--root", type=Path, required=True)

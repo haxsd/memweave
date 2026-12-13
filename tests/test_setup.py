@@ -195,7 +195,7 @@ class SetupTests(unittest.TestCase):
 
     def test_modified_manifest_cannot_make_probe_execute_an_arbitrary_command(self):
         self.command("setup")
-        manifest = json.loads((self.cursor / "memweave.json").read_text())
+        manifest = json.loads((self.cursor / "memweave.json").read_text(encoding="utf-8"))
         malicious = dict(command=sys.executable, args=["-c", "raise SystemExit(0)"])
         manifest["server"] = malicious
         self.write_json(self.cursor / "memweave.json", manifest)
@@ -220,7 +220,7 @@ class SetupTests(unittest.TestCase):
     def test_update_reuses_recorded_home_and_refreshes_old_resource_version(self):
         self.command("setup")
         manifest_path = self.cursor / "memweave.json"
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         manifest["version"] = "0.0.0"
         self.write_json(manifest_path, manifest)
         self.command("check", success=False)
@@ -231,7 +231,9 @@ class SetupTests(unittest.TestCase):
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(json.loads(completed.stdout)["data"]["home"], str(self.home))
-        self.assertNotEqual(json.loads(manifest_path.read_text())["version"], "0.0.0")
+        self.assertNotEqual(
+            json.loads(manifest_path.read_text(encoding="utf-8"))["version"], "0.0.0"
+        )
         self.assertEqual(self.command("check")["data"]["state"], "ready")
 
     def test_partial_file_failure_restores_previous_config_and_leaves_backups(self):
@@ -272,7 +274,7 @@ class SetupTests(unittest.TestCase):
 
     def test_malformed_manifest_nested_fields_fail_without_changing_files(self):
         self.command("setup")
-        manifest = json.loads((self.cursor / "memweave.json").read_text())
+        manifest = json.loads((self.cursor / "memweave.json").read_text(encoding="utf-8"))
         manifest["hooks"]["stop"] = "invalid"
         self.write_json(self.cursor / "memweave.json", manifest)
         before = self.snapshot()
@@ -282,7 +284,7 @@ class SetupTests(unittest.TestCase):
 
     def test_empty_manifest_inventory_cannot_hide_missing_resources_from_check(self):
         self.command("setup")
-        manifest = json.loads((self.cursor / "memweave.json").read_text())
+        manifest = json.loads((self.cursor / "memweave.json").read_text(encoding="utf-8"))
         manifest["hooks"] = {}
         manifest["resources"] = {}
         self.write_json(self.cursor / "memweave.json", manifest)

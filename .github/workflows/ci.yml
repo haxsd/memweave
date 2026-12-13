@@ -17,21 +17,36 @@ concurrency:
 
 jobs:
   unittest:
-    name: unittest (Ubuntu 24.04)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    name: unittest (${{ matrix.os }} / Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Keep the cheap Linux signal, but also test the platform that owns
+          # the Hook, junction, pythonw and console-encoding code paths.
+          - os: ubuntu-24.04
+            python: "3.13"
+          - os: windows-latest
+            python: "3.12"
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
           cache: pip
 
       - name: Install package (editable)
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e .
+
+      - name: Static checks
+        run: |
+          python -m pip install ruff
+          ruff check src/memweave tests scripts
 
       - name: Run unittest
         run: python -m unittest discover -s tests -v
