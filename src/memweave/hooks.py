@@ -189,3 +189,36 @@ class CursorHooks:
                 )
             else:
                 connection.execute("DELETE FROM hook_sessions WHERE session_id = ?", (session_id,))
+
+
+class AntigravityHooks(CursorHooks):
+    """Antigravity sends camelCase protojson and accepts only protojson output."""
+
+    def handle(self, event, payload):
+        if event != "SessionStart":
+            return {}
+        session_id = payload.get("conversationId") or payload.get("session_id")
+        if not isinstance(session_id, str) or not session_id:
+            return {}
+        root = None
+        paths = payload.get("workspacePaths")
+        if isinstance(paths, list) and len(paths) == 1 and isinstance(paths[0], str):
+            root = self.workspace_root(paths[0])
+        if root is None and isinstance(payload.get("cwd"), str):
+            root = self.workspace_root(payload["cwd"])
+        if root is None:
+            return {}
+        self.ensure_started()
+        with self.session("antigravity:" + session_id, root) as state:
+            state.clear()
+            state["root"] = root
+            prompt = payload.get("lastUserInput")
+            prompt = prompt if isinstance(prompt, str) else ""
+            context = self.session_context(
+                root, state, query=prompt[:1000], budget=3300
+            )
+            if context:
+                state["startup_context_emitted"] = True
+                state["startup_context_source"] = "SessionStart"
+                return {"injectSteps": [{"systemMessage": {"systemMessage": context}}]}
+        return {}

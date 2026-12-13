@@ -25,7 +25,10 @@ def configure_pipe_encoding() -> None:
 def main():
     configure_pipe_encoding()
     parser = argparse.ArgumentParser(description="Install MemWeave and configure one existing Agent workspace.")
-    parser.add_argument("--client", choices=("cursor", "codex", "devin", "claude-code"), required=True)
+    parser.add_argument(
+        "--client", choices=("cursor", "codex", "devin", "claude-code", "antigravity"),
+        required=True,
+    )
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--home", type=Path)
     parser.add_argument("--dry-run", action="store_true")

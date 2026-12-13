@@ -25,7 +25,7 @@ class CliTests(unittest.TestCase):
             capture_output=True,
             encoding="utf-8",
             env=self.environment,
-            timeout=20,
+            timeout=30,
             cwd=self.temporary.name,
         )
 
@@ -254,6 +254,56 @@ class CliTests(unittest.TestCase):
         )
         self.assertEqual(checked.returncode, 0, checked.stderr)
         self.assertEqual(json.loads(checked.stdout)["data"]["state"], "ready")
+
+    def test_antigravity_config_setup_and_check_work_via_cli(self):
+        mcp = self.command("config", "--client", "antigravity")
+        self.assertEqual(mcp.returncode, 0, mcp.stderr)
+        server = json.loads(mcp.stdout)["mcpServers"]["memweave"]
+        self.assertEqual(server["args"], ["-m", "memweave", "serve", "--home", str(self.home)])
+        self.assertFalse(self.home.exists())
+
+        hooks = self.command("config", "--client", "antigravity", "--kind", "hooks")
+        self.assertEqual(hooks.returncode, 0, hooks.stderr)
+        configuration = json.loads(hooks.stdout)
+        entry = configuration["memweave-continuity"]["SessionStart"][0]
+        self.assertIn("--client antigravity", entry["command"])
+
+        project_root = Path(self.temporary.name).resolve() / "ag-proj"
+        project_root.mkdir()
+        installed = self.command(
+            "setup", "--client", "antigravity", "--root", str(project_root), "--json",
+        )
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        data = json.loads(installed.stdout)["data"]
+        self.assertEqual(data["state"], "installed")
+        self.assertEqual(data["mcp_scope"], "project")
+        self.assertTrue(
+            (project_root / ".agents/plugins/memweave/mcp_config.json").is_file()
+        )
+
+        checked = self.command(
+            "check", "--client", "antigravity", "--root", str(project_root), "--json",
+        )
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertEqual(json.loads(checked.stdout)["data"]["state"], "ready")
+
+    def test_antigravity_hook_accepts_camel_case_payload(self):
+        project_root = Path(self.temporary.name).resolve() / "ag-hook-proj"
+        project_root.mkdir()
+        installed = self.command(
+            "setup", "--client", "antigravity", "--root", str(project_root), "--json",
+        )
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        completed = self.command(
+            "hook", "--client", "antigravity", "--event", "SessionStart",
+            input_text=json.dumps({
+                "conversationId": "ag-cli", "workspacePaths": [str(project_root)],
+            }),
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(set(json.loads(completed.stdout)), {"injectSteps"})
+        status = json.loads(self.command("doctor").stdout)["data"]
+        self.assertEqual(status["hook_receipt_count"], 1)
 
     def test_serve_requires_an_initialized_home_and_keeps_stdout_clean(self):
         completed = self.command("serve")

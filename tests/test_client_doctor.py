@@ -10,6 +10,10 @@ from unittest import mock
 import tomlkit
 
 from memweave.client_doctor import doctor_clients
+from memweave.clients.antigravity import (
+    PLUGIN_DIR as ANTIGRAVITY_PLUGIN_DIR, RULE as ANTIGRAVITY_RULE,
+    setup_antigravity,
+)
 from memweave.clients.claude_code import SKILL as CLAUDE_SKILL, setup_claude_code
 from memweave.codex_installation import setup_codex
 from memweave.devin_installation import devin_config_path, setup_devin
@@ -54,10 +58,11 @@ class ClientDoctorTests(unittest.TestCase):
         setup_codex(self.root, self.home)
         setup_devin(self.root, self.home, global_base=self.global_base)
         setup_claude_code(self.root, self.home)
+        setup_antigravity(self.root, self.home, global_base=self.global_base)
         self.write_codex_global(server=server_command(self.home))
         first = doctor_clients(self.home, global_base=self.global_base)
         self.assertEqual(first["state"], "ready")
-        self.assertEqual(first["summary"]["ready"], 5)
+        self.assertEqual(first["summary"]["ready"], 6)
         self.assertEqual(first["coverage"]["state"], "complete")
         before = self.snapshot()
         second = doctor_clients(self.home, global_base=self.global_base)
@@ -392,6 +397,42 @@ class ClientDoctorTests(unittest.TestCase):
         data = json.loads(completed.stdout)["data"]
         self.assertEqual(data["state"], "ready")
         self.assertEqual(data["targets"][0]["scope"], "project")
+
+    def test_antigravity_global_plugin_covers_every_project(self):
+        setup_antigravity(
+            self.root, self.home, global_base=self.global_base, mcp_scope="user",
+        )
+        result = doctor_clients(
+            self.home, clients=("antigravity",), global_base=self.global_base,
+        )
+        self.assertEqual(result["state"], "ready")
+        self.assertEqual(result["summary"]["not_installed"], 1)
+        self.assertFalse(result["coverage"]["missing"][0]["fixable"])
+        self.assertTrue(result["coverage"]["missing"][0]["global_fallback"])
+
+    def test_antigravity_project_drift_is_detected_and_repaired(self):
+        setup_antigravity(self.root, self.home, global_base=self.global_base)
+        (self.root / ANTIGRAVITY_PLUGIN_DIR / ANTIGRAVITY_RULE).unlink()
+
+        found = doctor_clients(
+            self.home, clients=("antigravity",), global_base=self.global_base,
+        )
+        target = next(item for item in found["targets"] if item["scope"] == "project")
+        self.assertEqual(target["state"], "needs_attention")
+        self.assertIn("rule_drift", {issue["code"] for issue in target["issues"]})
+
+        repaired = doctor_clients(
+            self.home, clients=("antigravity",), fix=True, global_base=self.global_base,
+        )
+        target = next(item for item in repaired["targets"] if item["scope"] == "project")
+        self.assertEqual(target["state"], "repaired")
+        self.assertTrue((self.root / ANTIGRAVITY_PLUGIN_DIR / ANTIGRAVITY_RULE).is_file())
+        self.assertEqual(
+            doctor_clients(
+                self.home, clients=("antigravity",), global_base=self.global_base,
+            )["state"],
+            "ready",
+        )
 
     def test_missing_registered_root_is_reported_without_aborting_scan(self):
         Service(self.home).initialize()

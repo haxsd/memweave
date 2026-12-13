@@ -6,6 +6,7 @@ from memweave.clients.base import ClientAdapter
 
 
 def _registry() -> dict[str, ClientAdapter]:
+    from memweave.clients.antigravity import check_antigravity, setup_antigravity
     from memweave.clients.claude_code import check_claude_code, setup_claude_code
     from memweave.codex_installation import check_codex, setup_codex
     from memweave.devin_installation import check_devin, setup_devin
@@ -47,6 +48,15 @@ def _registry() -> dict[str, ClientAdapter]:
             manifest_relative=".claude/memweave.json",
             setup=setup_claude_code,
             check=check_claude_code,
+        ),
+        ClientAdapter(
+            name="antigravity",
+            bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS["antigravity"],
+            project_dir=".agents/plugins/memweave",
+            config_relative=".agents/plugins/memweave/mcp_config.json",
+            manifest_relative=".agents/plugins/memweave/memweave.json",
+            setup=setup_antigravity,
+            check=check_antigravity,
         ),
     )
     return {entry.name: entry for entry in entries}

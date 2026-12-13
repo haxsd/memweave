@@ -55,7 +55,7 @@ memweave check --client claude-code --root 'D:\my-project' --probe
 pipx install git+https://github.com/haxsd/memweave.git@v0.4.0
 ```
 
-`--client` 支持 `codex`、`cursor`、`devin` 和 `claude-code`。受管安装会写入对应客户端的项目级配置与启动通道，并在 `check` 时报告还需要用户重载或手工确认的部分。
+`--client` 支持 `codex`、`cursor`、`devin`、`claude-code` 和 `antigravity`。受管安装会写入对应客户端的项目级配置与启动通道，并在 `check` 时报告还需要用户重载或手工确认的部分。
 
 从源码安装（开发版或离线环境）：
 
@@ -64,6 +64,13 @@ pipx install git+https://github.com/haxsd/memweave.git@v0.4.0
 ```
 
 `scripts/bootstrap.py` 复用或创建仓库内 `.venv`，安装当前源码，执行 `setup` 和 `check --probe`；先加 `--dry-run --json` 可以只看计划。Devin 默认写项目级 `.devin/mcp_config.local.json`，不会默认改用户全局配置。
+
+Antigravity 接入的是一个原生插件目录：默认写项目级 `.agents/plugins/memweave/`（`plugin.json`、`mcp_config.json`、`hooks.json`、`rules/AGENTS.md`、`skills/memweave-continuity/SKILL.md`）。加 `--mcp-scope user` 则改为安装全局插件 `~/.gemini/config/plugins/memweave/`，一次生效于所有工作区：
+
+```powershell
+memweave setup --client antigravity --mcp-scope user --root 'D:\my-project'
+memweave check --client antigravity --root 'D:\my-project' --probe
+```
 
 其他支持 stdio MCP 的客户端使用通用配置：
 

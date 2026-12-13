@@ -2,6 +2,7 @@ import json
 import os
 import shlex
 import base64
+import subprocess
 import sys
 from pathlib import Path
 
@@ -18,6 +19,7 @@ CURSOR_LEGACY_HOOK_EVENTS = (
 CODEX_LEGACY_HOOK_EVENTS = (
     "Stop", "UserPromptSubmit", "PostToolUse", "PreCompact",
 )
+ANTIGRAVITY_HOOK_EVENTS = ("SessionStart",)
 
 
 def mcp_python_executable(
@@ -53,12 +55,36 @@ def codex_server_command(home: Path) -> dict:
     return {**server_command(home), "required": True, "startup_readiness": "catalog"}
 
 
+def antigravity_hooks_config(home: Path) -> dict:
+    """Build Antigravity's flat SessionStart handler list for hooks.json.
+
+    Antigravity runs Windows hook commands through ``cmd /c``.  ``list2cmdline``
+    produces the quoting cmd.exe expects for paths with spaces and never wraps
+    the whole command in one quote pair, because the last argument is bare.
+    """
+    arguments = [
+        str(Path(sys.executable).absolute()), "-X", "utf8", "-m", "memweave", "hook",
+        "--home", str(home.expanduser().resolve()), "--client", "antigravity",
+        "--event", "SessionStart",
+    ]
+    command = subprocess.list2cmdline(arguments) if os.name == "nt" else shlex.join(arguments)
+    return {
+        "memweave-continuity": {
+            "SessionStart": [
+                {"type": "command", "command": command, "timeout": 10},
+            ],
+        },
+    }
+
+
 def client_configuration(client: str, kind: str, home: Path, toolset: str | None = None, *, root=None) -> str:
     server = server_command(home)
     hook_python = str(Path(sys.executable).absolute())
     if kind == "hooks":
-        if client not in ("cursor", "codex"):
+        if client not in ("cursor", "codex", "antigravity"):
             raise DiagnosticError("RECORD_INVALID", "This client does not use MemWeave lifecycle Hooks.")
+        if client == "antigravity":
+            return json.dumps(antigravity_hooks_config(home), ensure_ascii=False, indent=2)
         if client == "codex":
             if root is None or not Path(root).is_absolute():
                 raise DiagnosticError("RECORD_INVALID", "Codex Hooks require an absolute --root.")
@@ -98,7 +124,7 @@ def client_configuration(client: str, kind: str, home: Path, toolset: str | None
                 command = shlex.join(arguments)
             hooks[event] = [{"command": command}]
         return json.dumps({"version": 1, "hooks": hooks}, ensure_ascii=False, indent=2)
-    if client in ("cursor", "devin", "claude-code", "generic"):
+    if client in ("cursor", "devin", "claude-code", "antigravity", "generic"):
         return json.dumps({"mcpServers": {"memweave": server}}, ensure_ascii=False, indent=2)
     return "\n".join([
         "[mcp_servers.memweave]",

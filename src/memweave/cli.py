@@ -143,6 +143,9 @@ def run_hook(arguments: argparse.Namespace, diagnostics: Diagnostics) -> int:
         if arguments.client == "codex":
             from memweave.codex_hooks import CodexHooks
             hooks = CodexHooks(diagnostics, arguments.root, service=service)
+        elif arguments.client == "antigravity":
+            from memweave.hooks import AntigravityHooks
+            hooks = AntigravityHooks(diagnostics, service=service)
         else:
             from memweave.hooks import CursorHooks
             hooks = CursorHooks(diagnostics, service=service)
@@ -171,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="memweave",
         description="MemWeave 织忆：给本地编码 Agent 提供任务接续与可审查的项目知识。",
         epilog=(
-            "常用流程：init → setup --client <cursor|codex|devin|claude-code> --root <项目> → "
+            "常用流程：init → setup --client <cursor|codex|devin|claude-code|antigravity> --root <项目> → "
             "check --probe → 重载客户端。导出一份可迁移备份："
             "memweave export --home <记忆库> --output <文件.zip>。"
         ),
@@ -195,11 +198,11 @@ def main(argv: list[str] | None = None) -> int:
         if command == "serve":
             subparser.add_argument("--diagnostic", action="store_true", help=argparse.SUPPRESS)
         if command == "config":
-            subparser.add_argument("--client", required=True, choices=("cursor", "codex", "devin", "claude-code", "generic"))
+            subparser.add_argument("--client", required=True, choices=("cursor", "codex", "devin", "claude-code", "antigravity", "generic"))
             subparser.add_argument("--kind", choices=("mcp", "hooks"), default="mcp")
             subparser.add_argument("--root", type=Path)
         elif command == "hook":
-            subparser.add_argument("--client", required=True, choices=("cursor", "codex"))
+            subparser.add_argument("--client", required=True, choices=("cursor", "codex", "antigravity"))
             subparser.add_argument("--event", required=True)
             subparser.add_argument("--root", type=Path)
         elif command == "call":
@@ -225,13 +228,12 @@ def main(argv: list[str] | None = None) -> int:
         elif command in ("setup", "check"):
             subparser.add_argument("--root", type=Path, default=Path.cwd())
             subparser.add_argument("--json", action="store_true")
-            subparser.add_argument("--client", choices=("cursor", "codex", "devin", "claude-code"), default="cursor")
+            subparser.add_argument("--client", choices=("cursor", "codex", "devin", "claude-code", "antigravity"), default="cursor")
             subparser.add_argument("--global-base", type=Path, help=argparse.SUPPRESS)
-            if command == "setup":
-                subparser.add_argument(
-                    "--mcp-scope", choices=("local", "project", "user"), default=None,
-                    help="Devin MCP scope: local (default), project, or user.",
-                )
+            subparser.add_argument(
+                "--mcp-scope", choices=("local", "project", "user"), default=None,
+                help="Devin MCP scope (local/project/user); Antigravity accepts project or user.",
+            )
             if command == "check":
                 subparser.add_argument("--probe", action="store_true")
     clients_parser = subparsers.add_parser("clients", help="批量巡检客户端接入")
@@ -239,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     clients_doctor = clients_subparsers.add_parser("doctor")
     clients_doctor.add_argument("--home", type=Path, default=Path.home() / ".memweave")
     clients_doctor.add_argument("--root", action="append", type=Path)
-    clients_doctor.add_argument("--client", choices=("all", "cursor", "codex", "devin", "claude-code"), default="all")
+    clients_doctor.add_argument("--client", choices=("all", "cursor", "codex", "devin", "claude-code", "antigravity"), default="all")
     clients_doctor.add_argument("--fix", action="store_true")
     clients_doctor.add_argument("--json", action="store_true")
     arguments = parser.parse_args(argv)
@@ -276,6 +278,20 @@ def main(argv: list[str] | None = None) -> int:
                     output = result(check_devin(
                         arguments.root, arguments.home, arguments.probe,
                         global_base=arguments.global_base,
+                    ))
+            elif arguments.client == "antigravity":
+                from memweave.clients.antigravity import check_antigravity, setup_antigravity
+                if arguments.command == "setup":
+                    output = result(setup_antigravity(
+                        arguments.root, arguments.home, arguments.toolset,
+                        global_base=arguments.global_base,
+                        mcp_scope=arguments.mcp_scope,
+                    ))
+                else:
+                    output = result(check_antigravity(
+                        arguments.root, arguments.home, arguments.probe,
+                        global_base=arguments.global_base,
+                        mcp_scope=arguments.mcp_scope,
                     ))
             else:
                 adapter = get_adapter(arguments.client)

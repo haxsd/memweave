@@ -26,13 +26,14 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 | Cursor | 项目 `.cursor/mcp.json`、`.cursor/hooks.json`、`.cursor/rules/`、`.cursor/skills/` |
 | Devin Desktop / CLI | 默认项目级 `.devin/mcp_config.local.json`；项目 `.devin/skills/`、`.devin/rules/` |
 | Claude Code | 项目 `.mcp.json`、`CLAUDE.md` 受管块、`.claude/skills/memweave-continuity/`、`.claude/memweave.json`；全局 `~/.claude.json` |
+| Antigravity | 项目 `.agents/plugins/memweave/`（`plugin.json`、`mcp_config.json`、`hooks.json`、`rules/AGENTS.md`、`skills/memweave-continuity/SKILL.md`、`memweave.json`）；全局 `~/.gemini/config/plugins/memweave/` |
 | 其他 stdio MCP 客户端 | 用户已有的 MCP 配置位置和 Skill/Rule 目录 |
 
 不要要求用户把 GitHub、模型或客户端访问令牌发到聊天中，也不要关闭证书校验。
 
 ## 1. 选择安装路径
 
-- **优先使用已有客户端受管安装**：Codex、Cursor、Devin、Claude Code 支持 `setup --client ...`（通过从 GitHub Release Wheel 或源码安装的 `memweave` 命令，或克隆仓库里的 `scripts/bootstrap.py`）。
+- **优先使用已有客户端受管安装**：Codex、Cursor、Devin、Claude Code、Antigravity 支持 `setup --client ...`（通过从 GitHub Release Wheel 或源码安装的 `memweave` 命令，或克隆仓库里的 `scripts/bootstrap.py`）。
 - **其他 stdio MCP 客户端**：使用 `config --client generic`，由用户或 Agent 手动合并配置，并安装 Skill 和 always-on Rule/首轮指令。
 - **同一个文件夹跨客户端共享**：显式传入同一个绝对 `--home`；不要为每个客户端建独立记忆库。
 - **linked worktree**：同一 Git common directory 的 worktree 复用主 checkout 的项目身份；不同 clone 分别登记。
@@ -55,7 +56,7 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 & '<Python 3.12+ 绝对路径>' scripts/bootstrap.py --client codex --root 'D:\my-project' --dry-run --json
 ```
 
-把 `--client` 换成 `cursor`、`devin` 或 `claude-code`。已通过 GitHub Release Wheel 或 `pipx` 安装 `memweave` 命令时，可直接运行 `memweave setup --client <client> --root 'D:\my-project' --json`。需要共享记忆库时显式传入：
+把 `--client` 换成 `cursor`、`devin`、`claude-code` 或 `antigravity`。已通过 GitHub Release Wheel 或 `pipx` 安装 `memweave` 命令时，可直接运行 `memweave setup --client <client> --root 'D:\my-project' --json`。需要共享记忆库时显式传入：
 
 ```powershell
 & '<Python 3.12+ 绝对路径>' scripts/bootstrap.py --client cursor --root 'D:\my-project' --home 'C:\Users\<user>\.memweave' --dry-run --json

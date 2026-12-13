@@ -16,6 +16,7 @@ CLIENT_BOOTSTRAP_CHANNELS = {
     "cursor": "always_on_rule+lifecycle_hooks_best_effort",
     "devin": "always_on_rule",
     "claude-code": "always_on_claude_md",
+    "antigravity": "always_on_plugin_rule+lifecycle_hooks_best_effort",
     "generic": "manual_host_instruction_required",
 }
 
@@ -159,6 +160,10 @@ class Diagnostics:
                     "bootstrap_channel": CLIENT_BOOTSTRAP_CHANNELS["claude-code"],
                     "desktop_verification": "unverified",
                 },
+                "antigravity": {
+                    "bootstrap_channel": CLIENT_BOOTSTRAP_CHANNELS["antigravity"],
+                    "desktop_verification": "unverified",
+                },
             },
             "task_memory": "available" if product_ready else "not_initialized",
             "long_term_memory": "available" if product_ready else "not_initialized",
@@ -199,11 +204,14 @@ class Diagnostics:
         events = {
             "cursor": ("sessionStart", "sessionEnd"),
             "codex": ("SessionStart", "UserPromptSubmit", "PreCompact", "Interrupt", "SessionEnd"),
+            "antigravity": ("SessionStart",),
         }
         if event not in events.get(client, ()):
             raise DiagnosticError("UNSUPPORTED_CAPABILITY", "This client event has no verified adapter.")
         if not isinstance(payload, dict):
             raise DiagnosticError("RECORD_INVALID", "Hook input must be a JSON object.")
+        if "conversation_id" not in payload and isinstance(payload.get("conversationId"), str):
+            payload = {**payload, "conversation_id": payload["conversationId"]}
         metadata = {}
         for field in ("conversation_id", "session_id", "generation_id", "event_id", "turn_id", "tool_use_id"):
             if field in payload:

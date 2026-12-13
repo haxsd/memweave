@@ -5,6 +5,14 @@ from pathlib import Path
 
 import tomlkit
 
+from memweave.clients.antigravity import (
+    HOOKS_CONFIG as ANTIGRAVITY_HOOKS_CONFIG,
+    MANIFEST as ANTIGRAVITY_MANIFEST, MCP_CONFIG as ANTIGRAVITY_MCP_CONFIG,
+    PLUGIN_DIR as ANTIGRAVITY_PLUGIN_DIR, PLUGIN_MANIFEST as ANTIGRAVITY_PLUGIN_MANIFEST,
+    RULE as ANTIGRAVITY_RULE, SKILL as ANTIGRAVITY_SKILL,
+    antigravity_global_mcp_path, check_antigravity as _antigravity_check,
+    manifest_data as _antigravity_manifest_data, setup_antigravity,
+)
 from memweave.clients.claude_code import (
     MANIFEST as CLAUDE_MANIFEST, MCP_CONFIG as CLAUDE_MCP_CONFIG,
     check_claude_code as _claude_check, manifest_data as _claude_manifest_data,
@@ -21,16 +29,18 @@ from memweave.storage import Vault
 from memweave.worktrees import linked_worktrees, same_repository
 
 
-CLIENTS = ("cursor", "codex", "devin", "claude-code")
+CLIENTS = ("cursor", "codex", "devin", "claude-code", "antigravity")
 PROJECT_MANIFEST = {
     "cursor": "memweave.json", "codex": ".codex/memweave.json",
     "devin": ".devin/memweave.json", "claude-code": CLAUDE_MANIFEST,
+    "antigravity": ANTIGRAVITY_MANIFEST,
 }
 PROJECT_CONFIG = {
     "cursor": "mcp.json", "codex": ".codex/config.toml",
     "devin": ".devin/memweave.json", "claude-code": CLAUDE_MCP_CONFIG,
+    "antigravity": ANTIGRAVITY_MCP_CONFIG,
 }
-JSON_CLIENTS = ("cursor", "devin", "claude-code")
+JSON_CLIENTS = ("cursor", "devin", "claude-code", "antigravity")
 CHECK_ISSUES = {
     "version": ("version_mismatch", "安装清单版本落后于当前包。", True),
     "server_command": ("server_mismatch", "服务命令或参数与清单不一致。", True),
@@ -41,6 +51,7 @@ CHECK_ISSUES = {
     "inline_hooks": ("duplicate_hooks", "存在重复的内联 Hook 定义，需人工合并。", False),
     "skill": ("skill_drift", "受管 Skill 缺失、落后于当前包或已被人工修改。", True),
     "rule": ("rule_drift", "受管 Cursor Rule 缺失、落后于当前包或已被人工修改。", True),
+    "plugin_manifest": ("plugin_manifest_drift", "Antigravity 插件清单缺失、落后于当前包或已被人工修改。", True),
     "claude_md": ("claude_md_drift", "受管 CLAUDE.md 启动块缺失、落后于当前包或已被人工修改。", True),
     "gitignore": ("local_ignore_missing", "Cursor 本机受管文件尚未被项目内忽略规则覆盖。", True),
     "manifest": ("manifest_drift", "安装清单与当前服务或资源不一致。", True),
@@ -165,6 +176,36 @@ def _claude_code_global_info(global_base):
     return info
 
 
+def _antigravity_global_info(global_base):
+    """Read the machine-wide MemWeave plugin entry; never create or modify it."""
+    for path in (
+        antigravity_global_mcp_path(global_base),
+        global_base / ".gemini" / "config" / "mcp_config.json",
+    ):
+        if not path.is_file():
+            continue
+        info = {"path": path, "server": None, "present": False, "roots": [], "error": None}
+        try:
+            document = json.loads(path.read_text(encoding="utf-8-sig"))
+            if not isinstance(document, dict):
+                raise ValueError("mcp_config.json must contain an object")
+            servers = document.get("mcpServers", {})
+            if not isinstance(servers, Mapping):
+                raise ValueError("mcpServers must be an object")
+            info["present"] = "memweave" in servers
+            server = servers.get("memweave")
+            if info["present"] and not isinstance(server, Mapping):
+                raise ValueError("mcpServers.memweave must be an object")
+            info["server"] = dict(server) if isinstance(server, Mapping) else None
+        except (OSError, UnicodeError, ValueError, TypeError) as error:
+            info["error"] = str(error)
+        return info
+    return {
+        "path": antigravity_global_mcp_path(global_base), "server": None,
+        "present": False, "roots": [], "error": None,
+    }
+
+
 def _global_target(client, info, expected_home, required=False):
     if info["error"]:
         return dict(
@@ -216,6 +257,7 @@ def _invalid_root_target(client, root, source, message):
     relative = {
         "cursor": ".cursor/mcp.json", "codex": ".codex/config.toml",
         "devin": ".devin/memweave.json", "claude-code": ".mcp.json",
+        "antigravity": ".agents/plugins/memweave/mcp_config.json",
     }[client]
     return dict(
         client=client, scope="project", source=source, root=str(root),
@@ -416,7 +458,95 @@ def _inspect_claude_code_project(root, expected_home, source, registered, global
     )
 
 
+def _inspect_antigravity_project(root, expected_home, source, registered, global_base, global_server):
+    """Inspect one Antigravity plugin root without writing anything."""
+    project = ProjectFiles(root, directory=ANTIGRAVITY_PLUGIN_DIR)
+    manifest_bytes = project.read(ANTIGRAVITY_MANIFEST)
+    has_resource = any(
+        project.read(relative) is not None for relative in (
+            ANTIGRAVITY_PLUGIN_MANIFEST, ANTIGRAVITY_MCP_CONFIG, ANTIGRAVITY_HOOKS_CONFIG,
+            ANTIGRAVITY_RULE, ANTIGRAVITY_SKILL,
+        )
+    )
+    if manifest_bytes is None and not has_resource:
+        if source == "codex_known":
+            return None
+        if global_server is not None:
+            return dict(
+                client="antigravity", scope="project", source=source, root=str(project.root),
+                config_path=str(project.path(ANTIGRAVITY_MCP_CONFIG)), state="not_installed",
+                home=str(expected_home), toolset=None, fixable=False, issues=[], checks=[],
+            )
+        fixable = source != "explicit"
+        return dict(
+            client="antigravity", scope="project", source=source, root=str(project.root),
+            config_path=str(project.path(ANTIGRAVITY_MCP_CONFIG)), state="not_installed",
+            home=str(expected_home), toolset=None, fixable=fixable,
+            issues=[] if not fixable else [{
+                "code": "client_not_installed",
+                "message": "已发现的项目根缺少 Antigravity 项目级插件 memweave。",
+                "fixable": True,
+            }],
+        )
+    issues = []
+    checks = []
+    manifest = None
+    if manifest_bytes is not None:
+        try:
+            manifest = _antigravity_manifest_data(project, project.root)
+        except (DiagnosticError, KeyError, TypeError, AttributeError):
+            _add_issue(issues, "config_invalid", "安装清单无法安全解析，修复前需人工保留。", False)
+    manifest_home_value = None
+    if manifest is not None:
+        manifest_home = Path(manifest["home"]).expanduser().resolve()
+        manifest_home_value = str(manifest_home)
+        if manifest_home != expected_home:
+            _add_issue(
+                issues, "stale_home",
+                f"项目清单使用 {manifest_home}，活动记忆库是 {expected_home}。", True,
+            )
+        if not _registered_project(project.root, registered):
+            _add_issue(issues, "project_unregistered", "项目根目录尚未登记到活动记忆库。", True)
+    if manifest is None:
+        _add_issue(issues, "unmanaged_installation", "存在 MemWeave 插件资源，但没有受管安装清单。", True)
+    checked = _antigravity_check(
+        project.root, expected_home, probe=False, global_base=global_base, mcp_scope="project",
+    )
+    for item in checked.get("checks", []):
+        if item["state"] == "ok":
+            continue
+        checks.append(dict(name=item["name"], message=item["message"]))
+        mapped = CHECK_ISSUES.get(item["name"])
+        if mapped:
+            _add_issue(issues, *mapped)
+    try:
+        servers = project.load(ANTIGRAVITY_MCP_CONFIG).get("mcpServers", {})
+        server = servers.get("memweave") if isinstance(servers, Mapping) else None
+    except (DiagnosticError, UnicodeError, ValueError, TypeError):
+        server = None
+    if global_server is not None and isinstance(server, Mapping) and not _same_server(
+        global_server, dict(server), "antigravity",
+    ):
+        _add_issue(
+            issues, "duplicate_mcp", "本机全局插件与项目插件指向不同服务，客户端可能发生遮蔽。", False,
+        )
+    return dict(
+        client="antigravity", scope="project", source=source, root=str(project.root),
+        config_path=str(project.path(ANTIGRAVITY_MCP_CONFIG)),
+        state="ready" if not issues else "needs_attention",
+        home=manifest_home_value or (
+            str(_server_home(server)) if _server_home(server) else None
+        ),
+        toolset="universal" if manifest is not None else _server_toolset(server),
+        fixable=any(item["fixable"] for item in issues), issues=issues, checks=checks,
+    )
+
+
 def _inspect_project(root, client, expected_home, source, registered, global_server, global_base):
+    if client == "antigravity":
+        return _inspect_antigravity_project(
+            root, expected_home, source, registered, global_base, global_server,
+        )
     if client == "devin":
         return _inspect_devin_project(
             root, expected_home, source, global_base, global_server,
@@ -543,6 +673,10 @@ def _repair(target, home, registered, global_server, global_base):
             repaired = setup_devin(
                 root, home, toolset, global_base=global_base, write_global=False,
             )
+        elif target["client"] == "antigravity":
+            repaired = setup_antigravity(
+                root, home, toolset, global_base=global_base, mcp_scope="project",
+            )
         else:
             repaired = setup_codex(root, home, toolset)
         registered_after = {_key(path) for path in _registered_roots(home)}
@@ -596,6 +730,8 @@ def doctor_clients(home, roots=None, clients=CLIENTS, fix=False, global_base=Non
             infos[client] = _devin_global_info(global_base)
         elif client == "claude-code":
             infos[client] = _claude_code_global_info(global_base)
+        elif client == "antigravity":
+            infos[client] = _antigravity_global_info(global_base)
         else:
             infos[client] = _cursor_global_info(global_base)
 

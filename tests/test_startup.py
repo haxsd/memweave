@@ -41,6 +41,7 @@ class ServerStartupTests(unittest.TestCase):
         )
 
     def test_token_tax_stays_within_budget(self):
+        from memweave.clients.antigravity import rule_text as antigravity_rule
         from memweave.clients.base import packaged_skill_bytes
         from memweave.devin_installation import rule_text as devin_rule
         from memweave.installation import rule_text as cursor_rule
@@ -54,6 +55,7 @@ class ServerStartupTests(unittest.TestCase):
         skill = packaged_skill_bytes().decode("utf-8").replace("\r\n", "\n")
         cursor_text = cursor_rule("D:/project").decode("utf-8")
         devin_text = devin_rule("D:/project").decode("utf-8")
+        antigravity_text = antigravity_rule().decode("utf-8")
         self.assertEqual(len(tools), UNIVERSAL_TOOL_COUNT)
         self.assertEqual(UNIVERSAL_TOOL_COUNT, 17)
         self.assertLessEqual(len(tools_json), 21000)
@@ -62,11 +64,12 @@ class ServerStartupTests(unittest.TestCase):
         self.assertLessEqual(len(skill.splitlines()), 135)
         self.assertLessEqual(len(cursor_text), 1450)
         self.assertLessEqual(len(devin_text), 1450)
+        self.assertLessEqual(len(antigravity_text), 1450)
 
     def test_json_clients_share_the_same_mcp_server_core(self):
         home = (Path(tempfile.gettempdir()) / "memweave-shared-home").resolve()
         expected = server_command(home)
-        for client in ("cursor", "devin", "claude-code", "generic"):
+        for client in ("cursor", "devin", "claude-code", "antigravity", "generic"):
             with self.subTest(client=client):
                 configured = json.loads(client_configuration(client, "mcp", home))
                 self.assertEqual(configured["mcpServers"]["memweave"], expected)
