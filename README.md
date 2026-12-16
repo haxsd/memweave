@@ -55,7 +55,7 @@ memweave check --client claude-code --root 'D:\my-project' --probe
 pipx install git+https://github.com/haxsd/memweave.git@v0.4.0
 ```
 
-`--client` 支持 `codex`、`cursor`、`devin`、`claude-code` 和 `antigravity`。受管安装会写入对应客户端的项目级配置与启动通道，并在 `check` 时报告还需要用户重载或手工确认的部分。
+`--client` 支持 `codex`、`cursor`、`devin`、`claude-code` 和 `antigravity`。受管安装会写入对应客户端的项目级配置与启动通道，并在 `check` 时报告还需要用户重载或手工确认的部分。Cursor 和 Codex 加 `--mcp-scope user` 可改为写入用户全局配置，一次生效于所有项目。
 
 从源码安装（开发版或离线环境）：
 
