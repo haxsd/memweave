@@ -72,11 +72,26 @@ class ProjectFiles:
             raise DiagnosticError("CONFIG_INVALID", f"Invalid UTF-8 JSON object: {relative}.") from error
 
 
+def cursor_global_mcp_path(global_base=None):
+    base = Path(global_base or Path.home()).expanduser().resolve()
+    return base / ".cursor" / "mcp.json"
+
+
+def cursor_global_skill_path(global_base=None):
+    base = Path(global_base or Path.home()).expanduser().resolve()
+    return base / ".cursor" / "skills" / "memweave-continuity" / "SKILL.md"
+
+
+def cursor_manifest_scope(manifest):
+    return manifest.get("mcp_scope") or "project"
+
+
 def load_manifest(project):
     manifest = project.load("memweave.json")
     allowed_events = set(CURSOR_HOOK_EVENTS) | set(CURSOR_LEGACY_HOOK_EVENTS)
     if manifest and (
         manifest.get("format") != 1 or manifest.get("toolset") not in INSTALLED_TOOLSETS
+        or manifest.get("mcp_scope", "project") not in ("project", "user")
         or manifest.get("root") != str(project.root)
         or not isinstance(manifest.get("home"), str)
         or not isinstance(manifest.get("resources"), dict)
@@ -87,8 +102,15 @@ def load_manifest(project):
         raise DiagnosticError("CONFIG_INVALID", "Invalid MemWeave installation manifest; preserve it before repairing.")
     if manifest and (
         not Path(manifest["home"]).is_absolute()
-        or len(manifest["resources"]) != 2
-        or "skills/memweave-continuity/SKILL.md" not in manifest["resources"]
+        or (
+            cursor_manifest_scope(manifest) == "user"
+            and len(manifest["resources"]) != 1
+        )
+        or (
+            cursor_manifest_scope(manifest) != "user"
+            and (len(manifest["resources"]) != 2
+                 or "skills/memweave-continuity/SKILL.md" not in manifest["resources"])
+        )
         or not set(manifest["hooks"]).issubset(allowed_events)
         or any(not entries for entries in manifest["hooks"].values())
         or any(not isinstance(entries, list) or any(
@@ -120,7 +142,12 @@ CORRECTION_CHECKPOINT = (
 )
 
 
-def rule_text(root):
+def rule_text(root, mcp_scope="project"):
+    skill_ref = (
+        "全局 memweave-continuity SKILL"
+        if mcp_scope == "user"
+        else ".cursor/skills/memweave-continuity/SKILL.md"
+    )
     return (
         "---\ndescription: MemWeave 项目记忆与接续。\nalwaysApply: true\n---\n\n"
         "# MemWeave\n\n"
@@ -129,7 +156,8 @@ def rule_text(root):
         "只是适配。本 always-on Rule 是必需的启动通道，sessionStart Hook 只是 best-effort，不能替代本 Rule；"
         "仅出现 memweave_* 工具而没有本 Rule 时，不算完整接入。这不是额外功能层级。\n"
         "- 首次接续或新建任务后在回复开头显示一行 `MemWeave · 任务 <id> · <下一步>`；"
-        "无任务时显示 `MemWeave · 尚未建立任务`，不要每轮重复。\n"        "- 宿主可能给工具名加前缀；按完整名称是否以 memweave_system_status / "
+        "无任务时显示 `MemWeave · 尚未建立任务`，不要每轮重复。\n"
+        "- 宿主可能给工具名加前缀；按完整名称是否以 memweave_system_status / "
         "memweave_workspace_prepare 结尾判断可用性，调用时用完整名称，"
         "不要把“裸名未出现”误判为 MCP 未加载。\n"
         "- 任何状态、接续请求和首轮/恢复路径，必须先确认当前工具列表已出现 "
@@ -137,14 +165,17 @@ def rule_text(root):
         "尚未出现时不得凭本规则凭空发起工具调用。prepare 给出唯一下一步之前，"
         "禁止打开 PLAN.md、全仓搜索或大范围结构扫描，不得用 CLI/Python 绕过 MCP 硬门，"
         "未 prepare 前其他项目工具返回 PREPARE_REQUIRED。\n"
+        "- 多步任务在 prepare 后必须落实任务归属：续接匹配的 current 任务，或调用 memweave_task_open 建新任务；"
+        "禁止只调一次 inspect 就空手推进长任务。\n"
         "- 默认删除，不默认保留：只晋升跨任务稳定、删掉会明显更容易重复犯错的约束，"
-        "并重写为单一不变量；任务进度、版本快照留在任务记录。状态、接续先用 reboot 摘要与 task_read。\n"        + STARTUP_FALLBACK +
+        "并重写为单一不变量；任务进度、版本快照留在任务记录。状态、接续先用 reboot 摘要与 task_read。\n"
+        + STARTUP_FALLBACK +
         CORRECTION_CHECKPOINT +
         "- Hook 只做会话开始/结束与中断清理；检索与检查点直接用常驻 MCP。"
         "Cursor 没有压缩 Hook，恢复依赖首轮回退，不声称与有 Hook 的宿主完全等价。\n"
         "- 同一请求内的非破坏性步骤要连续完成，不因完成一个子步骤或保存检查点就交回控制权；"
         "只有完成、真实阻塞、必须决策或破坏性操作才返回，检查点静默维护。\n"
-        "- 按 .cursor/skills/memweave-continuity/SKILL.md 在重要发现、失败和验证后写检查点；"
+        f"- 按 {skill_ref} 在重要发现、失败和验证后写检查点；"
         "当前用户要求优先；不保存凭据或完整对话，不把未运行的验证标为通过。\n"
     ).encode("utf-8")
 
@@ -169,11 +200,15 @@ def merged_ignore(project, relative, lines):
     return text.encode("utf-8")
 
 
-def cursor_ignore_lines(manifest, rule_managed=None):
-    lines = [
-        "/.gitignore", "/mcp.json", "/hooks.json", "/memweave.json",
-        "/memweave-backups/", "/skills/memweave-continuity/",
-    ]
+def cursor_ignore_lines(manifest, rule_managed=None, mcp_scope=None):
+    scope = mcp_scope or cursor_manifest_scope(manifest)
+    if scope == "user":
+        lines = ["/.gitignore", "/hooks.json", "/memweave.json", "/memweave-backups/"]
+    else:
+        lines = [
+            "/.gitignore", "/mcp.json", "/hooks.json", "/memweave.json",
+            "/memweave-backups/", "/skills/memweave-continuity/",
+        ]
     if rule_managed is None:
         rule_managed = "rules/memweave.mdc" in manifest.get("resources", {})
     if rule_managed:
@@ -181,16 +216,18 @@ def cursor_ignore_lines(manifest, rule_managed=None):
     return lines
 
 
-def installation_plan(project, home, toolset, manifest):
-    mcp = project.load("mcp.json")
-    servers = mcp.setdefault("mcpServers", {})
-    if not isinstance(servers, dict):
-        raise DiagnosticError("CONFIG_INVALID", "mcpServers must be an object.")
+def installation_plan(project, home, toolset, manifest, mcp_scope=None):
+    scope = mcp_scope or cursor_manifest_scope(manifest)
     server = server_command(home)
-    existing = servers.get("memweave")
-    if existing is not None and existing not in (server, manifest.get("server")):
-        raise DiagnosticError("SETUP_CONFLICT", "MemWeave MCP entry differs; preserve or merge the existing entry.")
-    servers["memweave"] = server
+    if scope != "user":
+        mcp = project.load("mcp.json")
+        servers = mcp.setdefault("mcpServers", {})
+        if not isinstance(servers, dict):
+            raise DiagnosticError("CONFIG_INVALID", "mcpServers must be an object.")
+        existing = servers.get("memweave")
+        if existing is not None and existing not in (server, manifest.get("server")):
+            raise DiagnosticError("SETUP_CONFLICT", "MemWeave MCP entry differs; preserve or merge the existing entry.")
+        servers["memweave"] = server
     configuration = project.load("hooks.json")
     if configuration.get("version", 1) != 1:
         raise DiagnosticError("CONFIG_INVALID", "Unsupported Cursor Hooks version.")
@@ -234,16 +271,21 @@ def installation_plan(project, home, toolset, manifest):
     if external_rule:
         rule_path = "rules/memweave-trial.mdc"
     resources = {
-        skill_path: files("memweave").joinpath("skills", "memweave-continuity", "SKILL.md").read_bytes(),
-        rule_path: project.read(rule_path) if external_rule else rule_text(project.root),
+        rule_path: project.read(rule_path) if external_rule else rule_text(project.root, mcp_scope=scope),
     }
+    if scope != "user":
+        resources = {
+            skill_path: files("memweave").joinpath("skills", "memweave-continuity", "SKILL.md").read_bytes(),
+            **resources,
+        }
     ownership = {}
-    ignored = cursor_ignore_lines(manifest, rule_managed=not external_rule)
+    ignored = cursor_ignore_lines(manifest, rule_managed=not external_rule, mcp_scope=scope)
     desired = {
         ".gitignore": merged_ignore(project, ".gitignore", ignored),
-        "mcp.json": json_bytes(mcp),
         "hooks.json": json_bytes(configuration),
     }
+    if scope != "user":
+        desired["mcp.json"] = json_bytes(mcp)
     for relative, content in resources.items():
         current = project.read(relative)
         old = manifest.get("resources", {}).get(relative, {})
@@ -257,6 +299,8 @@ def installation_plan(project, home, toolset, manifest):
         toolset=UNIVERSAL_TOOLSET,
         server=server, hooks=generated, resources=ownership,
     )
+    if scope == "user":
+        updated["mcp_scope"] = "user"
     desired["memweave.json"] = json_bytes(updated)
     return {relative: (project.read(relative), content) for relative, content in desired.items()
             if project.read(relative) != content}
@@ -302,16 +346,17 @@ def apply_plan(project, plan, backup_prefix="memweave-backups"):
     return str(project.path(backup)) if backup else None
 
 
-def setup_cursor(root, home=None, toolset=None):
+def setup_cursor(root, home=None, toolset=None, *, global_base=None, mcp_scope=None):
     project = ProjectFiles(root)
     manifest = load_manifest(project)
     home = selected_home(home, manifest)
-    installation_plan(project, home, toolset, manifest)
+    scope = "user" if mcp_scope == "user" else cursor_manifest_scope(manifest)
+    installation_plan(project, home, toolset, manifest, mcp_scope=scope)
     project.cursor.mkdir(parents=True, exist_ok=True)
     try:
         with FileLock(project.path(".memweave-setup.lock"), timeout=3):
             manifest = load_manifest(project)
-            plan = installation_plan(project, home, toolset, manifest)
+            plan = installation_plan(project, home, toolset, manifest, mcp_scope=scope)
             service = Service(home)
             service.initialize()
             service.project_register(
@@ -323,6 +368,7 @@ def setup_cursor(root, home=None, toolset=None):
         raise DiagnosticError("LOCK_BUSY", "Another setup is running; retry after it finishes.") from error
     return dict(state="installed" if plan else "up_to_date", version=__version__, root=str(project.root),
                 home=str(home), toolset=UNIVERSAL_TOOLSET, tool_count=UNIVERSAL_TOOL_COUNT,
+                mcp_scope=scope,
                 bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS["cursor"],
                 changed_files=list(plan), backup_directory=backup, desktop_verification="unverified")
 
@@ -346,9 +392,10 @@ async def probe_installation(server, root):
                         home=data["home"], active_task_count=len(workspace["tasks"]))
 
 
-def check_installation(root, home=None, probe=False):
+def check_installation(root, home=None, probe=False, *, global_base=None, mcp_scope=None):
     project = ProjectFiles(root)
     checks = []
+    scope = "user" if mcp_scope == "user" else "project"
 
     def check(name, passed, message, fix=None):
         checks.append(dict(name=name, state="ok" if passed else "error", message=message,
@@ -356,11 +403,13 @@ def check_installation(root, home=None, probe=False):
 
     try:
         manifest = load_manifest(project)
+        scope = "user" if mcp_scope == "user" else cursor_manifest_scope(manifest)
         home = selected_home(home, manifest)
         check("installation", bool(manifest), "项目安装清单存在。")
         if not manifest:
             return dict(state="needs_attention", version=__version__, root=str(project.root), home=str(home),
-                        checks=checks, bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS["cursor"],
+                        checks=checks, mcp_scope=scope,
+                        bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS["cursor"],
                         protocol_verification="not_run", desktop_verification="unverified")
         check("version", manifest["version"] == __version__, "接入资源版本与当前安装包一致。")
         server = manifest.get("server", {})
@@ -369,8 +418,26 @@ def check_installation(root, home=None, probe=False):
         check("interpreter", isinstance(server.get("command"), str) and Path(server["command"]).is_file(),
               "配置中的 Python 解释器路径存在。")
         check("home", str(home) == manifest["home"], "当前记忆库与安装清单一致。")
-        mcp = project.load("mcp.json")
-        check("mcp", mcp.get("mcpServers", {}).get("memweave") == server, "项目 MCP 配置与安装清单一致。")
+        if scope == "user":
+            global_mcp_path = cursor_global_mcp_path(global_base)
+            global_server = None
+            try:
+                document = json.loads(global_mcp_path.read_text(encoding="utf-8-sig")) if global_mcp_path.is_file() else {}
+                global_servers = document.get("mcpServers", {}) if isinstance(document, dict) else {}
+                global_server = global_servers.get("memweave") if isinstance(global_servers, dict) else None
+            except (OSError, UnicodeError, ValueError, TypeError):
+                global_server = None
+            project_mcp = project.load("mcp.json")
+            project_servers = project_mcp.get("mcpServers", {}) if isinstance(project_mcp, dict) else {}
+            project_entry = project_servers.get("memweave") if isinstance(project_servers, dict) else None
+            check(
+                "mcp",
+                global_server == server and project_entry in (None, server),
+                "全局 Cursor MCP 配置与安装清单一致，且项目内无冲突条目。",
+            )
+        else:
+            mcp = project.load("mcp.json")
+            check("mcp", mcp.get("mcpServers", {}).get("memweave") == server, "项目 MCP 配置与安装清单一致。")
         hooks = project.load("hooks.json")
         expected_hooks = json.loads(client_configuration("cursor", "hooks", home))["hooks"]
         check(
@@ -396,17 +463,18 @@ def check_installation(root, home=None, probe=False):
         ignore_lines = set(ignore_text.splitlines())
         check(
             "gitignore",
-            all(line in ignore_lines for line in cursor_ignore_lines(manifest)),
+            all(line in ignore_lines for line in cursor_ignore_lines(manifest, mcp_scope=scope)),
             "Cursor 本机受管文件与备份目录已加入 .cursor/.gitignore。",
         )
         expected_skill = files("memweave").joinpath(
             "skills", "memweave-continuity", "SKILL.md"
         ).read_bytes()
-        expected_rule = rule_text(project.root)
+        expected_rule = rule_text(project.root, mcp_scope=scope)
         expected_hashes = {
-            "skills/memweave-continuity/SKILL.md": fingerprint(expected_skill),
             "rules/memweave.mdc": fingerprint(expected_rule),
         }
+        if scope != "user":
+            expected_hashes["skills/memweave-continuity/SKILL.md"] = fingerprint(expected_skill)
         manifest_resources_match = all(
             resource["sha256"]
             == expected_hashes.get(relative, fingerprint(project.read(relative) or b""))
@@ -419,9 +487,17 @@ def check_installation(root, home=None, probe=False):
             and manifest["hooks"] == expected_hooks
             and manifest["home"] == str(home)
             and manifest.get("toolset") == UNIVERSAL_TOOLSET
+            and cursor_manifest_scope(manifest) == scope
             and manifest_resources_match,
             "安装清单与当前服务、Hook、通用工具面和包内资源一致。",
         )
+        if scope == "user":
+            global_skill = cursor_global_skill_path(global_base)
+            check(
+                "skill",
+                global_skill.is_file() and global_skill.read_bytes() == expected_skill,
+                "全局 Cursor Skill 存在且与当前包内资源一致。",
+            )
         for relative, resource in manifest["resources"].items():
             content = project.read(relative)
             name = "skill" if relative.endswith("SKILL.md") else "rule"
@@ -431,6 +507,8 @@ def check_installation(root, home=None, probe=False):
                 or (fingerprint(content) == expected if expected else
                     fingerprint(content) == resource["sha256"])
             )
+            if scope == "user" and name == "skill":
+                continue
             check(name, passed, "资源存在且受管内容与当前包一致。",
                   "资源缺失时运行 setup；如有自定义修改，请先备份合并，再运行 setup。")
         status = Diagnostics(home).status()["data"]
@@ -444,7 +522,7 @@ def check_installation(root, home=None, probe=False):
     output = dict(state="ready" if all(item["state"] == "ok" for item in checks) else "needs_attention",
                   version=__version__, root=str(project.root), home=str(home) if home else None,
                   toolset=UNIVERSAL_TOOLSET if "manifest" in locals() and manifest else None,
-                  tool_count=UNIVERSAL_TOOL_COUNT,
+                  tool_count=UNIVERSAL_TOOL_COUNT, mcp_scope=scope,
                   bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS["cursor"],
                   checks=checks, protocol_verification="not_run", desktop_verification="unverified",
                   required_actions=[

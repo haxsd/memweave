@@ -232,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
             subparser.add_argument("--global-base", type=Path, help=argparse.SUPPRESS)
             subparser.add_argument(
                 "--mcp-scope", choices=("local", "project", "user"), default=None,
-                help="Devin MCP scope (local/project/user); Antigravity accepts project or user.",
+                help="MCP scope for cursor/codex/devin/antigravity (antigravity accepts project or user).",
             )
             if command == "check":
                 subparser.add_argument("--probe", action="store_true")
@@ -296,9 +296,23 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 adapter = get_adapter(arguments.client)
                 if arguments.command == "setup":
-                    output = result(adapter.setup(arguments.root, arguments.home, arguments.toolset))
+                    if arguments.client in ("cursor", "codex"):
+                        output = result(adapter.setup(
+                            arguments.root, arguments.home, arguments.toolset,
+                            global_base=arguments.global_base,
+                            mcp_scope=arguments.mcp_scope,
+                        ))
+                    else:
+                        output = result(adapter.setup(arguments.root, arguments.home, arguments.toolset))
                 else:
-                    output = result(adapter.check(arguments.root, arguments.home, arguments.probe))
+                    if arguments.client in ("cursor", "codex"):
+                        output = result(adapter.check(
+                            arguments.root, arguments.home, arguments.probe,
+                            global_base=arguments.global_base,
+                            mcp_scope=arguments.mcp_scope,
+                        ))
+                    else:
+                        output = result(adapter.check(arguments.root, arguments.home, arguments.probe))
             if arguments.json:
                 print(json.dumps(output, ensure_ascii=False, indent=2))
             else:

@@ -20,6 +20,7 @@ from memweave.installation import (
 )
 from memweave.integrations import (
     CODEX_HOOK_EVENTS, CODEX_LEGACY_HOOK_EVENTS, client_configuration, codex_server_command,
+    server_command,
 )
 from memweave.services import Service
 
@@ -42,10 +43,24 @@ REQUIRED_ACTIONS = [
 ]
 
 
-def report(project, home, toolset=None, **fields):
+def codex_global_config_path(global_base=None):
+    base = Path(global_base or Path.home()).expanduser().resolve()
+    return base / ".codex" / "config.toml"
+
+
+def codex_global_skill_path(global_base=None):
+    base = Path(global_base or Path.home()).expanduser().resolve()
+    return base / ".codex" / "skills" / "memweave-continuity" / "SKILL.md"
+
+
+def codex_manifest_scope(manifest):
+    return manifest.get("mcp_scope") or "project"
+
+
+def report(project, home, toolset=None, mcp_scope="project", **fields):
     return dict(
         version=__version__, client="codex", root=str(project.root), home=str(home),
-        toolset="universal", tool_count=UNIVERSAL_TOOL_COUNT,
+        toolset="universal", tool_count=UNIVERSAL_TOOL_COUNT, mcp_scope=mcp_scope,
         bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS["codex"],
         protocol_verification="not_run", desktop_verification="unverified",
         hook_trust="requires_host_review", required_actions=list(REQUIRED_ACTIONS), **fields,
@@ -60,15 +75,19 @@ def manifest_data(project):
         return {}
     resources = manifest.get("resources")
     hooks = manifest.get("hooks")
+    scope = codex_manifest_scope(manifest)
     if (
         manifest.get("format") != 1 or manifest.get("client") != "codex"
+        or manifest.get("mcp_scope", "project") not in ("project", "user")
         or manifest.get("root") != str(project.root)
         or manifest.get("toolset") not in (None, "core", "full", "universal")
         or not isinstance(manifest.get("version"), str)
         or not isinstance(manifest.get("home"), str)
         or not Path(manifest["home"]).is_absolute()
         or not isinstance(manifest.get("server"), dict)
-        or not isinstance(resources, dict) or SKILL not in resources
+        or not isinstance(resources, dict)
+        or (scope == "user" and set(resources) != {AGENTS})
+        or (scope != "user" and SKILL not in resources)
         or not set(resources).issubset({SKILL, AGENTS})
         or any(
             not isinstance(resource, dict)
@@ -141,16 +160,27 @@ def validate_agents_block(project, manifest):
     validate_managed_block(project, AGENTS, AGENTS_BLOCK, previous, AGENTS)
 
 
-def installation_plan(project, home, toolset, manifest):
+def installation_plan(project, home, toolset, manifest, mcp_scope=None):
+    scope = mcp_scope or codex_manifest_scope(manifest)
     config = read_config(project)
-    servers = table(config, "mcp_servers")
     server = codex_server_command(home)
-    if servers.get("memweave") not in (None, server, manifest.get("server")):
-        raise DiagnosticError("SETUP_CONFLICT", "Existing MemWeave MCP differs; preserve or merge it first.")
+    if scope == "user":
+        servers = config.get("mcp_servers", {})
+        if isinstance(servers, Mapping) and "memweave" in servers:
+            existing = servers.get("memweave")
+            if existing not in (server, manifest.get("server")):
+                raise DiagnosticError("SETUP_CONFLICT", "Existing MemWeave MCP differs; preserve or merge it first.")
+            del servers["memweave"]
+        elif "mcp_servers" in config and not isinstance(servers, Mapping):
+            raise DiagnosticError("CONFIG_INVALID", "Codex mcp_servers must be a table.")
+    else:
+        servers = table(config, "mcp_servers")
+        if servers.get("memweave") not in (None, server, manifest.get("server")):
+            raise DiagnosticError("SETUP_CONFLICT", "Existing MemWeave MCP differs; preserve or merge it first.")
+        if servers.get("memweave") != server:
+            servers["memweave"] = server
     if owns_hook(config.get("hooks", {})):
         raise DiagnosticError("SETUP_CONFLICT", "Inline MemWeave Hooks already exist; merge them into hooks.json first.")
-    if servers.get("memweave") != server:
-        servers["memweave"] = server
     features = table(config, "features")
     if features.get("hooks") is not True:
         features["hooks"] = True
@@ -183,7 +213,7 @@ def installation_plan(project, home, toolset, manifest):
     skill = packaged_skill_bytes()
     current = project.read(SKILL)
     previous_hash = manifest.get("resources", {}).get(SKILL, {}).get("sha256")
-    if current is not None and current != skill and fingerprint(current) != previous_hash:
+    if scope != "user" and current is not None and current != skill and fingerprint(current) != previous_hash:
         raise DiagnosticError("SETUP_CONFLICT", "Skill was modified; preserve and merge it before setup.")
     validate_agents_block(project, manifest)
     merged_agents_content = merged_agents(project)
@@ -208,22 +238,35 @@ def installation_plan(project, home, toolset, manifest):
             },
         )),
     }
+    if scope == "user":
+        desired.pop(SKILL)
+        desired.pop(".agents/skills/memweave-continuity/.gitignore")
+        desired[MANIFEST] = json_bytes(dict(
+            format=1, client="codex", version=__version__, root=str(project.root),
+            home=str(home), toolset="universal", mcp_scope="user", server=server,
+            hooks=generated,
+            resources={
+                AGENTS: dict(sha256=fingerprint(AGENTS_BLOCK.encode("utf-8")), managed=True),
+            },
+        ))
     return {relative: (project.read(relative), content) for relative, content in desired.items()
             if project.read(relative) != content}
 
 
-def setup_codex(root, home=None, toolset=None):
+def setup_codex(root, home=None, toolset=None, *, global_base=None, mcp_scope=None):
     project = ProjectFiles(root, directory=".")
     selected = selected_home(home, {})
     try:
         manifest = manifest_data(project)
         selected = selected_home(home, manifest)
-        installation_plan(project, selected, toolset, manifest)
+        scope = "user" if mcp_scope == "user" else codex_manifest_scope(manifest)
+        installation_plan(project, selected, toolset, manifest, mcp_scope=scope)
         project.path(".codex").mkdir(parents=True, exist_ok=True)
         with FileLock(project.path(".codex/.memweave-setup.lock"), timeout=3):
             manifest = manifest_data(project)
             selected = selected_home(home, manifest)
-            plan = installation_plan(project, selected, toolset, manifest)
+            scope = "user" if mcp_scope == "user" else codex_manifest_scope(manifest)
+            plan = installation_plan(project, selected, toolset, manifest, mcp_scope=scope)
             service = Service(selected)
             service.initialize()
             service.project_register(
@@ -231,7 +274,8 @@ def setup_codex(root, home=None, toolset=None):
                 "setup-" + fingerprint(str(project.root).encode("utf-8")),
             )
             backup = apply_plan(project, plan, backup_prefix=".codex/memweave-backups")
-        return report(project, selected, toolset, state="installed" if plan else "up_to_date",
+        return report(project, selected, toolset, mcp_scope=scope,
+                      state="installed" if plan else "up_to_date",
                       changed_files=list(plan), backup_directory=backup)
     except Timeout as error:
         raise DiagnosticError("LOCK_BUSY", "Another setup is running; retry after it finishes.") from error
@@ -242,10 +286,11 @@ def setup_codex(root, home=None, toolset=None):
         )])
 
 
-def check_codex(root, home=None, probe=False):
+def check_codex(root, home=None, probe=False, *, global_base=None, mcp_scope=None):
     project = ProjectFiles(root, directory=".")
     checks = []
     selected = selected_home(home, {})
+    scope = "user" if mcp_scope == "user" else "project"
 
     def check(name, passed, message):
         checks.append(dict(name=name, state="ok" if passed else "error", message=message,
@@ -253,6 +298,7 @@ def check_codex(root, home=None, probe=False):
 
     try:
         manifest = manifest_data(project)
+        scope = "user" if mcp_scope == "user" else codex_manifest_scope(manifest)
         selected = selected_home(home, manifest)
         config = read_config(project)
         servers = config.get("mcp_servers", {})
@@ -260,7 +306,30 @@ def check_codex(root, home=None, probe=False):
             raise DiagnosticError("CONFIG_INVALID", "Codex mcp_servers must be a table.")
         existing = servers.get("memweave")
         server = codex_server_command(selected)
-        check("mcp", existing == server, "MCP 必须匹配当前安装的解释器、参数、记忆库和通用工具面。")
+        if scope == "user":
+            global_path = codex_global_config_path(global_base)
+            global_existing = None
+            try:
+                if global_path.is_file():
+                    global_doc = tomlkit.parse(global_path.read_text(encoding="utf-8-sig"))
+                    global_servers = global_doc.get("mcp_servers", {})
+                    if isinstance(global_servers, Mapping):
+                        raw_global = global_servers.get("memweave")
+                        if isinstance(raw_global, Mapping):
+                            global_existing = dict(raw_global)
+                            if "required" not in global_existing:
+                                global_existing["required"] = server["required"]
+                            if "startup_readiness" not in global_existing:
+                                global_existing["startup_readiness"] = server["startup_readiness"]
+            except (OSError, UnicodeError, ValueError, TypeError):
+                global_existing = None
+            check(
+                "mcp",
+                global_existing == server and existing is None,
+                "全局 Codex MCP 必须匹配当前安装，且项目内无重复条目。",
+            )
+        else:
+            check("mcp", existing == server, "MCP 必须匹配当前安装的解释器、参数、记忆库和通用工具面。")
         features = config.get("features", {})
         check("features", isinstance(features, Mapping) and features.get("hooks") is True, "项目已启用 Hooks。")
         check("inline_hooks", not owns_hook(config.get("hooks", {})), "没有重复的内联 MemWeave Hooks。")
@@ -273,7 +342,15 @@ def check_codex(root, home=None, probe=False):
             for event, groups in hooks.items() for group in groups
         ), "受管 Hook 定义完整且匹配当前安装。")
         skill = packaged_skill_bytes()
-        check("skill", project.read(SKILL) == skill, "当前 Skill 存在且与包内资源一致。")
+        if scope == "user":
+            global_skill = codex_global_skill_path(global_base)
+            check(
+                "skill",
+                global_skill.is_file() and global_skill.read_bytes() == skill,
+                "全局 Codex Skill 存在且与包内资源一致。",
+            )
+        else:
+            check("skill", project.read(SKILL) == skill, "当前 Skill 存在且与包内资源一致。")
         block = extract_managed_block(read_utf8_text(project, AGENTS, AGENTS), AGENTS)
         check(
             "agents",
@@ -281,12 +358,19 @@ def check_codex(root, home=None, probe=False):
             "AGENTS.md 必须包含受管的首轮 workspace_prepare 指令。",
         )
         if manifest:
+            resources_ok = (
+                manifest["resources"].get(AGENTS, {}).get("sha256")
+                == fingerprint(AGENTS_BLOCK.encode("utf-8"))
+            )
+            if scope != "user":
+                resources_ok = resources_ok and (
+                    manifest["resources"][SKILL]["sha256"] == fingerprint(skill)
+                )
             check("manifest", manifest["version"] == __version__ and manifest["server"] == server
                   and manifest["hooks"] == expected and manifest["home"] == str(selected)
                   and manifest.get("toolset") == "universal"
-                  and manifest["resources"][SKILL]["sha256"] == fingerprint(skill)
-                  and manifest["resources"].get(AGENTS, {}).get("sha256")
-                  == fingerprint(AGENTS_BLOCK.encode("utf-8")),
+                  and codex_manifest_scope(manifest) == scope
+                  and resources_ok,
                   "安装清单与当前版本和配置一致。")
         else:
             check("manual_configuration", existing is not None, "按实际配置检查手动接入，无受管清单。")
@@ -297,12 +381,12 @@ def check_codex(root, home=None, probe=False):
             check("project", prepared["state"] == "ready", "项目根目录或同仓库 worktree 已登记。")
     except (DiagnosticError, ValueError, KeyError, TypeError, AttributeError, OSError) as error:
         check("configuration", False, str(error) if isinstance(error, DiagnosticError) else "Invalid configuration.")
-    output = report(project, selected, state="ready" if all(
+    output = report(project, selected, mcp_scope=scope, state="ready" if all(
         item["state"] == "ok" for item in checks
     ) else "needs_attention", checks=checks)
     if probe and output["state"] == "ready":
         try:
-            verified = asyncio.run(probe_installation(server, project.root))
+            verified = asyncio.run(probe_installation(server_command(selected), project.root))
             valid = (verified["version"] == __version__ and verified["toolset"] == "universal"
                      and verified["tool_count"] == output["tool_count"]
                      and Path(verified["home"]) == selected)

@@ -17,7 +17,7 @@ from memweave.clients.antigravity import (
 from memweave.clients.claude_code import SKILL as CLAUDE_SKILL, setup_claude_code
 from memweave.codex_installation import setup_codex
 from memweave.devin_installation import devin_config_path, setup_devin
-from memweave.integrations import server_command
+from memweave.integrations import codex_server_command, server_command
 from memweave.installation import fingerprint, setup_cursor
 from memweave.services import Service
 
@@ -152,10 +152,10 @@ class ClientDoctorTests(unittest.TestCase):
             (root / ".cursor" / ".gitignore").unlink()
         original = setup_cursor
 
-        def flaky_setup_cursor(root, home, toolset="universal"):
+        def flaky_setup_cursor(root, home, toolset="universal", **kwargs):
             if Path(root) == bad:
                 raise PermissionError(13, "Access is denied", str(bad / ".cursor"))
-            return original(root, home, toolset)
+            return original(root, home, toolset, **kwargs)
 
         with mock.patch("memweave.client_doctor.setup_cursor", side_effect=flaky_setup_cursor):
             repaired = doctor_clients(
@@ -397,6 +397,55 @@ class ClientDoctorTests(unittest.TestCase):
         data = json.loads(completed.stdout)["data"]
         self.assertEqual(data["state"], "ready")
         self.assertEqual(data["targets"][0]["scope"], "project")
+
+    def test_cursor_and_codex_user_scope_are_ready_and_preserved_on_fix(self):
+        global_base = self.global_base
+        (global_base / ".cursor").mkdir(parents=True)
+        (global_base / ".codex").mkdir(parents=True)
+        server = server_command(self.home)
+        (global_base / ".cursor/mcp.json").write_text(
+            json.dumps({"mcpServers": {"memweave": server}}), encoding="utf-8",
+        )
+        skill_bytes = (
+            Path(__file__).resolve().parents[1] / "src/memweave/skills/memweave-continuity/SKILL.md"
+        ).read_bytes()
+        for target in (
+            global_base / ".cursor/skills/memweave-continuity/SKILL.md",
+            global_base / ".codex/skills/memweave-continuity/SKILL.md",
+        ):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(skill_bytes)
+        codex_server = codex_server_command(self.home)
+        (global_base / ".codex/config.toml").write_text(
+            tomlkit.dumps({"mcp_servers": {"memweave": codex_server}}),
+            encoding="utf-8",
+        )
+
+        setup_cursor(self.root, self.home, global_base=global_base, mcp_scope="user")
+        setup_codex(self.root, self.home, global_base=global_base, mcp_scope="user")
+        result = doctor_clients(
+            self.home, clients=("cursor", "codex"), global_base=global_base,
+        )
+        self.assertEqual(result["state"], "ready")
+        project_targets = [item for item in result["targets"] if item["scope"] == "project"]
+        self.assertTrue(project_targets)
+        self.assertTrue(all(item["state"] == "ready" for item in project_targets))
+        self.assertFalse((self.root / ".cursor/mcp.json").exists())
+        self.assertFalse((self.root / ".codex/config.toml").read_text(encoding="utf-8").find("memweave") >= 0)
+
+        (self.root / ".cursor/.gitignore").unlink()
+        repaired = doctor_clients(
+            self.home, clients=("cursor", "codex"), global_base=global_base, fix=True,
+        )
+        self.assertEqual(repaired["state"], "repaired")
+        self.assertFalse((self.root / ".cursor/mcp.json").exists())
+        self.assertNotIn(
+            "memweave", (self.root / ".codex/config.toml").read_text(encoding="utf-8"),
+        )
+        self.assertEqual(
+            doctor_clients(self.home, clients=("cursor", "codex"), global_base=global_base)["state"],
+            "ready",
+        )
 
     def test_antigravity_global_plugin_covers_every_project(self):
         setup_antigravity(

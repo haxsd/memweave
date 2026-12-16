@@ -95,6 +95,42 @@ class SetupTests(unittest.TestCase):
         self.assertIn("按完整名称的 memweave_* 后缀识别", " ".join(healthy.get("required_actions", [])))
         self.assertIn("不代表模型已收到", " ".join(healthy.get("required_actions", [])))
 
+    def test_cursor_user_mcp_scope_uses_global_mcp_and_skill(self):
+        global_base = Path(self.temporary.name).resolve() / "global"
+        global_base.mkdir()
+        cursor_global = global_base / ".cursor"
+        cursor_global.mkdir()
+        from memweave.integrations import server_command
+        (cursor_global / "mcp.json").write_text(
+            json.dumps({"mcpServers": {"memweave": server_command(self.home)}}),
+            encoding="utf-8",
+        )
+        skill_path = cursor_global / "skills" / "memweave-continuity" / "SKILL.md"
+        skill_path.parent.mkdir(parents=True)
+        skill_path.write_bytes(
+            (Path(__file__).resolve().parents[1] / "src/memweave/skills/memweave-continuity/SKILL.md").read_bytes()
+        )
+
+        installed = self.command(
+            "setup", "--mcp-scope", "user", "--global-base", str(global_base),
+        )["data"]
+        self.assertEqual(installed["state"], "installed")
+        self.assertEqual(installed["mcp_scope"], "user")
+        self.assertFalse((self.cursor / "mcp.json").exists())
+        self.assertFalse((self.cursor / "skills/memweave-continuity/SKILL.md").exists())
+        rule = (self.cursor / "rules/memweave.mdc").read_text(encoding="utf-8")
+        self.assertNotIn(".cursor/skills/memweave-continuity/SKILL.md", rule)
+        self.assertIn("全局 memweave-continuity SKILL", rule)
+        manifest = json.loads((self.cursor / "memweave.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["mcp_scope"], "user")
+        self.assertEqual(set(manifest["resources"]), {"rules/memweave.mdc"})
+
+        checked = self.command(
+            "check", "--global-base", str(global_base),
+        )["data"]
+        self.assertEqual(checked["state"], "ready")
+        self.assertEqual(checked["mcp_scope"], "user")
+
     def test_setup_merges_cursor_local_ignore_without_overwriting_existing_rules(self):
         self.cursor.mkdir()
         ignore = self.cursor / ".gitignore"

@@ -8,6 +8,8 @@ import tomllib
 import unittest
 from pathlib import Path
 
+import tomlkit
+
 
 class CodexSetupTests(unittest.TestCase):
     def setUp(self):
@@ -72,6 +74,38 @@ class CodexSetupTests(unittest.TestCase):
         before = self.snapshot()
         self.assertEqual(self.command("setup")["state"], "up_to_date")
         self.assertEqual(before, self.snapshot())
+
+    def test_codex_user_mcp_scope_uses_global_mcp_and_skill(self):
+        global_base = Path(self.temporary.name).resolve() / "global"
+        (global_base / ".codex").mkdir(parents=True)
+        from memweave.integrations import codex_server_command
+        server = codex_server_command(self.home)
+        (global_base / ".codex" / "config.toml").write_text(
+            tomlkit.dumps({"mcp_servers": {"memweave": server}}),
+            encoding="utf-8",
+        )
+        skill_path = global_base / ".codex" / "skills" / "memweave-continuity" / "SKILL.md"
+        skill_path.parent.mkdir(parents=True)
+        skill_path.write_bytes(
+            (Path(__file__).resolve().parents[1] / "src/memweave/skills/memweave-continuity/SKILL.md").read_bytes()
+        )
+
+        installed = self.command(
+            "setup", "--mcp-scope", "user", "--global-base", str(global_base),
+        )
+        self.assertEqual(installed["state"], "installed")
+        self.assertEqual(installed["mcp_scope"], "user")
+        config = tomlkit.parse((self.root / ".codex/config.toml").read_text(encoding="utf-8"))
+        self.assertTrue(config["features"]["hooks"])
+        self.assertNotIn("memweave", config.get("mcp_servers", {}))
+        self.assertFalse((self.root / ".agents/skills/memweave-continuity/SKILL.md").exists())
+        manifest = json.loads((self.root / ".codex/memweave.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["mcp_scope"], "user")
+        self.assertEqual(set(manifest["resources"]), {"AGENTS.md"})
+
+        checked = self.command("check", "--global-base", str(global_base))
+        self.assertEqual(checked["state"], "ready")
+        self.assertEqual(checked["mcp_scope"], "user")
 
     def test_codex_creates_agents_block_when_agents_file_is_absent(self):
         self.assertFalse((self.root / "AGENTS.md").exists())

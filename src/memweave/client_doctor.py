@@ -50,6 +50,7 @@ CHECK_ISSUES = {
     "hooks": ("hooks_missing", "受管 Hook 定义缺失或已变化。", True),
     "inline_hooks": ("duplicate_hooks", "存在重复的内联 Hook 定义，需人工合并。", False),
     "skill": ("skill_drift", "受管 Skill 缺失、落后于当前包或已被人工修改。", True),
+    "agents": ("agents_drift", "AGENTS.md 受管指令块缺失、落后于当前包或已被人工修改。", True),
     "rule": ("rule_drift", "受管 Cursor Rule 缺失、落后于当前包或已被人工修改。", True),
     "plugin_manifest": ("plugin_manifest_drift", "Antigravity 插件清单缺失、落后于当前包或已被人工修改。", True),
     "claude_md": ("claude_md_drift", "受管 CLAUDE.md 启动块缺失、落后于当前包或已被人工修改。", True),
@@ -621,7 +622,11 @@ def _inspect_project(root, client, expected_home, source, registered, global_ser
             )
         if not _registered_project(project.root, registered):
             _add_issue(issues, "project_unregistered", "项目根目录尚未登记到活动记忆库。", True)
-        checked = check_codex(project.root) if client == "codex" else check_installation(project.root)
+        checked = (
+            check_codex(project.root, global_base=global_base)
+            if client == "codex"
+            else check_installation(project.root, global_base=global_base)
+        )
         checks = [
             dict(name=item["name"], message=item["message"])
             for item in checked.get("checks", []) if item["state"] != "ok"
@@ -669,7 +674,15 @@ def _repair(target, home, registered, global_server, global_base):
     toolset = "universal"
     try:
         if target["client"] == "cursor":
-            repaired = setup_cursor(root, home, toolset)
+            existing_scope = "project"
+            try:
+                manifest = load_manifest(ProjectFiles(root, directory=".cursor"))
+                existing_scope = manifest.get("mcp_scope", "project") if manifest else "project"
+            except DiagnosticError:
+                existing_scope = "project"
+            repaired = setup_cursor(
+                root, home, toolset, global_base=global_base, mcp_scope=existing_scope,
+            )
         elif target["client"] == "claude-code":
             repaired = setup_claude_code(root, home, toolset)
         elif target["client"] == "devin":
@@ -681,7 +694,16 @@ def _repair(target, home, registered, global_server, global_base):
                 root, home, toolset, global_base=global_base, mcp_scope="project",
             )
         else:
-            repaired = setup_codex(root, home, toolset)
+            from memweave.codex_installation import manifest_data as codex_manifest_data
+            existing_scope = "project"
+            try:
+                manifest = codex_manifest_data(ProjectFiles(root, directory="."))
+                existing_scope = manifest.get("mcp_scope", "project") if manifest else "project"
+            except DiagnosticError:
+                existing_scope = "project"
+            repaired = setup_codex(
+                root, home, toolset, global_base=global_base, mcp_scope=existing_scope,
+            )
         registered_after = {_key(path) for path in _registered_roots(home)}
         refreshed = _inspect_project(
             root, target["client"], home, target["source"], registered_after, global_server,
