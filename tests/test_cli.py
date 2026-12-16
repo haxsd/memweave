@@ -15,7 +15,10 @@ class CliTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.home = Path(self.temporary.name).resolve() / "织忆 ' memory home"
+        base = Path(self.temporary.name).resolve()
+        self.home = base / "织忆 ' memory home"
+        self.global_base = base / "global"
+        self.global_base.mkdir()
         self.environment = {**os.environ, "PYTHONUTF8": "1"}
 
     def command(self, *arguments, input_text=None):
@@ -260,6 +263,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(mcp.returncode, 0, mcp.stderr)
         server = json.loads(mcp.stdout)["mcpServers"]["memweave"]
         self.assertEqual(server["args"], ["-m", "memweave", "serve", "--home", str(self.home)])
+        self.assertEqual(server["tools"]["memweave_workspace_prepare"], {"eager": True})
+        self.assertEqual(len(server["tools"]), 6)
         self.assertFalse(self.home.exists())
 
         hooks = self.command("config", "--client", "antigravity", "--kind", "hooks")
@@ -271,7 +276,8 @@ class CliTests(unittest.TestCase):
         project_root = Path(self.temporary.name).resolve() / "ag-proj"
         project_root.mkdir()
         installed = self.command(
-            "setup", "--client", "antigravity", "--root", str(project_root), "--json",
+            "setup", "--client", "antigravity", "--root", str(project_root),
+            "--global-base", str(self.global_base), "--json",
         )
         self.assertEqual(installed.returncode, 0, installed.stderr)
         data = json.loads(installed.stdout)["data"]
@@ -282,7 +288,8 @@ class CliTests(unittest.TestCase):
         )
 
         checked = self.command(
-            "check", "--client", "antigravity", "--root", str(project_root), "--json",
+            "check", "--client", "antigravity", "--root", str(project_root),
+            "--global-base", str(self.global_base), "--json",
         )
         self.assertEqual(checked.returncode, 0, checked.stderr)
         self.assertEqual(json.loads(checked.stdout)["data"]["state"], "ready")
@@ -291,7 +298,8 @@ class CliTests(unittest.TestCase):
         project_root = Path(self.temporary.name).resolve() / "ag-hook-proj"
         project_root.mkdir()
         installed = self.command(
-            "setup", "--client", "antigravity", "--root", str(project_root), "--json",
+            "setup", "--client", "antigravity", "--root", str(project_root),
+            "--global-base", str(self.global_base), "--json",
         )
         self.assertEqual(installed.returncode, 0, installed.stderr)
         completed = self.command(

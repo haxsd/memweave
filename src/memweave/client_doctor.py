@@ -291,9 +291,12 @@ def _project_server(root, client):
 
 
 def _same_server(left, right, client):
-    if client != "codex":
+    policy = {
+        "codex": {"required", "startup_readiness"},
+        "antigravity": {"tools"},
+    }.get(client)
+    if policy is None:
         return left == right
-    policy = {"required", "startup_readiness"}
     return {key: value for key, value in left.items() if key not in policy} == {
         key: value for key, value in right.items() if key not in policy
     }

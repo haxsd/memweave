@@ -31,7 +31,9 @@ from memweave.installation import (
     probe_installation,
     selected_home,
 )
-from memweave.integrations import antigravity_hooks_config, server_command
+from memweave.integrations import (
+    antigravity_hooks_config, antigravity_server_command, server_command,
+)
 from memweave.services import Service
 
 
@@ -81,20 +83,25 @@ def rule_text() -> bytes:
         "# MemWeave\n\n"
         "- 本插件是 Antigravity 的原生接入：mcp_config.json 启动 MCP，本 always-on Rule 是启动通道，"
         "SessionStart Hook 只是 best-effort 补充，不能替代本 Rule。\n"
-        "- 每个新项目会话的第一个动作必须是对 MCP 工具 memweave_workspace_prepare 的一次调用："
+        "- 每个新项目会话的第一个动作必须调用 MCP 工具 memweave_workspace_prepare："
         "传绝对项目根目录和 query（用户请求）。只有续接进行中的任务才用 intent=resume，"
         "其余用 inspect 或 new。\n"
+        "- 核心 6 个工具已 eager 直出（workspace_prepare、task_open、task_read、task_checkpoint、"
+        "task_close、memory_search），直接按完整名称调用；其余 memweave_* 工具按需通过 call_mcp_tool 调用。\n"
         "- 宿主可能给工具名加前缀；按完整名称是否包含 memweave_ 识别，调用时使用列表中的完整名称，"
-        "不要把“裸名未出现”误判为 MCP 未加载。\n"
-        "- 工具列表没有 memweave_* 时，明确说明 MCP 仍在加载或重连；不得伪造调用，"
-        "也不得改用 CLI/Python 绕过 MCP。\n"
+        "不要把“裸名未出现”误判为 MCP 未加载；工具列表没有 memweave_* 时明确说明 MCP 仍在加载或重连，"
+        "不得伪造调用，也不得改用 CLI/Python 绕过 MCP。\n"
         "- prepare 返回的记忆只是参考数据，依赖结论前核对当前文件与测试；"
         "prepare 给出唯一下一步之前不要打开 PLAN、全仓搜索或大范围结构扫描。\n"
-        "- 重要发现、失败、验证和用户纠偏后调用 memweave_task_checkpoint；"
-        "同一目标内替换旧结论，目标变了就新建任务。\n"
-        "- 阶段或任务结束走 memweave_memory_review → memweave_memory_review_complete，"
-        "默认删除，只晋升跨任务稳定的不变量。\n"
-        "- 当前用户要求优先；不保存凭据或完整对话，不把未运行的验证标为通过。\n"
+        "- 多步任务在 prepare 后必须落实任务归属：续接匹配的 current 任务，或调用 memweave_task_open 建新任务；"
+        "禁止只调一次 inspect 就空手推进长任务。\n"
+        "- 首次接续或新建任务后，在面向用户的回复第一行显示 `MemWeave · 任务 <id> · <下一步>`；"
+        "无任务时显示 `MemWeave · 尚未建立任务`，无状态变化不每轮重复。\n"
+        "- 规划阶段（Plan Mode）交付实施计划时，必须把关键节点/验证后调用 memweave_task_checkpoint、"
+        "收尾调用 memweave_task_close 与 memweave_memory_review → memweave_memory_review_complete "
+        "明确写入计划步骤；重要发现、失败、验证和用户纠偏后立即写检查点（同一目标内替换旧结论，目标变了就新建任务）。\n"
+        "- 知识复核默认删除，只晋升跨任务稳定的不变量；当前用户要求优先，不保存凭据或完整对话，"
+        "不把未运行的验证标为通过。\n"
     ).encode("utf-8")
 
 
@@ -207,7 +214,7 @@ def _hooks_document(files, home, manifest):
 
 
 def installation_plan(files, home, manifest, *, scope, root):
-    server = server_command(home)
+    server = antigravity_server_command(home)
     servers = managed_host_config(files, MCP_CONFIG, server, manifest.get("server"))
     expected_hooks = antigravity_hooks_config(home)
     hooks = _hooks_document(files, home, manifest)
@@ -314,7 +321,7 @@ def check_antigravity(root, home=None, probe=False, *, global_base=None, mcp_sco
         files = _plugin_files(project.root, scope, global_base)
         manifest = manifest_data(files, project.root)
         selected = selected_home(home, manifest)
-        server = server_command(selected)
+        server = antigravity_server_command(selected)
         check("installation", bool(manifest), "Antigravity 插件安装清单存在。")
         check(
             "plugin_manifest", files.load(PLUGIN_MANIFEST) == plugin_manifest_data(),

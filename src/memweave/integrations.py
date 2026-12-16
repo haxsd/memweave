@@ -20,6 +20,14 @@ CODEX_LEGACY_HOOK_EVENTS = (
     "Stop", "UserPromptSubmit", "PostToolUse", "PreCompact",
 )
 ANTIGRAVITY_HOOK_EVENTS = ("SessionStart",)
+ANTIGRAVITY_EAGER_TOOLS = (
+    "memweave_workspace_prepare",
+    "memweave_task_open",
+    "memweave_task_read",
+    "memweave_task_checkpoint",
+    "memweave_task_close",
+    "memweave_memory_search",
+)
 
 
 def mcp_python_executable(
@@ -53,6 +61,14 @@ def server_command(home: Path, toolset: str | None = None, *, diagnostic: bool =
 
 def codex_server_command(home: Path) -> dict:
     return {**server_command(home), "required": True, "startup_readiness": "catalog"}
+
+
+def antigravity_server_command(home: Path) -> dict:
+    """Expose the core continuity tools eagerly in Antigravity so models call them in one step."""
+    return {
+        **server_command(home),
+        "tools": {name: {"eager": True} for name in ANTIGRAVITY_EAGER_TOOLS},
+    }
 
 
 def antigravity_hooks_config(home: Path) -> dict:
@@ -125,6 +141,11 @@ def client_configuration(client: str, kind: str, home: Path, toolset: str | None
             hooks[event] = [{"command": command}]
         return json.dumps({"version": 1, "hooks": hooks}, ensure_ascii=False, indent=2)
     if client in ("cursor", "devin", "claude-code", "antigravity", "generic"):
+        if client == "antigravity":
+            return json.dumps(
+                {"mcpServers": {"memweave": antigravity_server_command(home)}},
+                ensure_ascii=False, indent=2,
+            )
         return json.dumps({"mcpServers": {"memweave": server}}, ensure_ascii=False, indent=2)
     return "\n".join([
         "[mcp_servers.memweave]",

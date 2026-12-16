@@ -7,7 +7,9 @@ import unittest
 from pathlib import Path
 
 from memweave.diagnostics import CLIENT_BOOTSTRAP_CHANNELS, UNIVERSAL_TOOL_COUNT, Diagnostics
-from memweave.integrations import client_configuration, mcp_python_executable, server_command
+from memweave.integrations import (
+    ANTIGRAVITY_EAGER_TOOLS, client_configuration, mcp_python_executable, server_command,
+)
 from memweave.server import create_server
 
 
@@ -72,7 +74,18 @@ class ServerStartupTests(unittest.TestCase):
         for client in ("cursor", "devin", "claude-code", "antigravity", "generic"):
             with self.subTest(client=client):
                 configured = json.loads(client_configuration(client, "mcp", home))
-                self.assertEqual(configured["mcpServers"]["memweave"], expected)
+                entry = configured["mcpServers"]["memweave"]
+                if client == "antigravity":
+                    self.assertEqual(
+                        {key: value for key, value in entry.items() if key != "tools"},
+                        expected,
+                    )
+                    self.assertEqual(
+                        entry["tools"],
+                        {name: {"eager": True} for name in ANTIGRAVITY_EAGER_TOOLS},
+                    )
+                else:
+                    self.assertEqual(entry, expected)
 
     def test_server_import_does_not_load_the_heavy_service(self):
         result = subprocess.run(
