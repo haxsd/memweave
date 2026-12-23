@@ -2,7 +2,7 @@
 
 > 用户把仓库链接交给你并要求安装时，按本文实际完成接入；用户只是询问产品时，不要自动安装。
 
-> 本项目通过 GitHub Releases 与源码仓库分发，不发布到 PyPI。PyPI 上的 `memweave` 属于另一个不相关的项目，不要执行 `pip install memweave`。需要免克隆安装时，可直接安装官方 GitHub Release 的 `.whl`，或使用 `pipx install git+https://github.com/haxsd/memweave.git@v0.4.0`。
+> 本项目通过 GitHub Releases 与源码仓库分发，不发布到 PyPI。PyPI 上的 `memweave` 属于另一个不相关的项目，不要执行 `pip install memweave`。需要免克隆安装时，可直接安装官方 GitHub Release 的 `.whl`，或使用 `pipx install git+https://github.com/haxsd/memweave.git@v0.5.0`。
 
 MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 `--home`，并且从同一个项目绝对路径恢复同一项目身份。仓库：https://github.com/haxsd/memweave
 

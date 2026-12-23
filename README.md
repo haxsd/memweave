@@ -47,12 +47,12 @@ Agent 会先做只读盘点，再运行 `scripts/bootstrap.py --dry-run`；只�
 
 ```powershell
 # 方式一：直接安装 GitHub Release 的 Wheel（无需克隆仓库）
-pip install https://github.com/haxsd/memweave/releases/download/v0.4.0/memweave_mcp-0.4.0-py3-none-any.whl
+pip install https://github.com/haxsd/memweave/releases/download/v0.5.0/memweave_mcp-0.5.0-py3-none-any.whl
 memweave setup --client claude-code --root 'D:\my-project'
 memweave check --client claude-code --root 'D:\my-project' --probe
 
 # 方式二：用 pipx 从 GitHub 标签独立安装
-pipx install git+https://github.com/haxsd/memweave.git@v0.4.0
+pipx install git+https://github.com/haxsd/memweave.git@v0.5.0
 ```
 
 `--client` 支持 `codex`、`cursor`、`devin`、`claude-code` 和 `antigravity`。受管安装会写入对应客户端的项目级配置与启动通道，并在 `check` 时报告还需要用户重载或手工确认的部分。Cursor 和 Codex 加 `--mcp-scope user` 可改为写入用户全局配置，一次生效于所有项目。
@@ -118,15 +118,13 @@ MemWeave 只有两层产品语义：任务工作记忆（目标、验收、检�
 
 ## 项目状态
 
-`0.4.0` 已在 [GitHub Releases](https://github.com/haxsd/memweave/releases) 发布，支持直接安装 Release Wheel 或从本仓库源码接入。本版本的核心变化：
+`0.5.0` 已在 [GitHub Releases](https://github.com/haxsd/memweave/releases) 发布，支持直接安装 Release Wheel 或从本仓库源码接入。本版本的核心变化：
 
-- 用原生 `sqlite3` WAL + FTS5 替换 6.4 万行 vendored 依赖，运行依赖从 19 个缩减至 5 个。
-- `Vault` 读路径免锁化并加入 Windows 并发读写重试；单文件服务层拆分为无环多模块。
-- 默认 MCP 工具面精简至 17 个，并新增 Token 预算回归门禁。
-- 新增 Claude Code 受管接入与 `memweave export/import` 规范备份恢复闭环。
-- CI 在每次 push 和 pull request 上运行 Linux 与 Windows 双平台 ruff 静态检查及完整 unittest。
-
-当前开发分支进一步收口：`memweave serve` 与 `probe`/`demo` 切换为纯标准库实现，运行时依赖缩减至 3 个（官方 MCP SDK 保留在 `[dev]` 作为互操作测试裁判），并新增知识闭环 `blocking/advisory` 分层与 `memory refresh-sources`/`review`、`uninstall`/`archive` 生命周期命令及 Tier 1/2/3 客户端分级。
+- `memweave serve` 与 `probe`/`demo` 切换为纯标准库 `StdioMCPServer`/`StdioMCPClient`，运行时依赖从 5 个缩减至 3 个（`filelock` / `pathspec` / `tomlkit`），官方 MCP SDK 保留在 `[dev]` 作为互操作回归裁判。
+- 新增 Antigravity 原生插件接入、Cursor/Codex `--mcp-scope user` 支持，以及未注册项目 `registration_required` 静默跳过与 `project`/`user` scope 隔离校验。
+- 知识闭环拆分为阻塞债务与低噪提示（`blocking`/`advisory`），支持 `memory_update` 原地刷新来源哈希，并新增 `memweave memory refresh-sources` 与 `memweave review pending/close-empty` 运维命令。
+- 新增五端安全卸载 `memweave uninstall`、旧归档记录预览打包清理 `memweave archive`，以及 Tier 1/2/3 客户端支持分级与索引批提交优化。
+- CI 在每次 push 和 pull request 上运行 Linux 与 Windows 双平台 ruff 静态检查、完整 unittest 及公开仓库边界检查（`records-guard`）。
 
 ## 文档
 
