@@ -9,12 +9,13 @@ from uuid import uuid4
 from filelock import FileLock, Timeout
 
 from memweave import __version__
+from memweave.clients.base import remove_managed_host_config
 from memweave.diagnostics import (
     CLIENT_BOOTSTRAP_CHANNELS, UNIVERSAL_TOOL_COUNT, DiagnosticError, Diagnostics,
 )
 from memweave.installation import (
-    ProjectFiles, CORRECTION_CHECKPOINT, STARTUP_FALLBACK, apply_plan, fingerprint,
-    json_bytes, merged_ignore, probe_installation, replace_file, selected_home,
+    ProjectFiles, CORRECTION_CHECKPOINT, STARTUP_FALLBACK, apply_plan, apply_uninstall_plan,
+    fingerprint, json_bytes, merged_ignore, probe_installation, replace_file, selected_home,
 )
 from memweave.integrations import server_command
 from memweave.services import Service
@@ -379,8 +380,74 @@ def check_devin(root, home=None, probe=False, global_base=None):
             )
             check("protocol", valid, "已验证 Devin 配置的 stdio 服务版本、工具面、根目录和记忆库。")
             if valid:
-                output.update(protocol_verification="sdk_stdio", active_task_count=verified["active_task_count"])
+                output.update(protocol_verification="stdlib_stdio", active_task_count=verified["active_task_count"])
         except Exception:
             check("protocol", False, "配置中的 stdio 服务未完成协议自检。")
         output["state"] = "ready" if all(item["state"] == "ok" for item in checks) else "needs_attention"
     return output
+
+
+def uninstall_devin(root, home=None, *, global_base=None, mcp_scope=None, dry_run=False, force=False):
+    project = ProjectFiles(root, directory=".devin")
+    manifest = manifest_data(project)
+    scope = mcp_scope or (manifest_scope(manifest) if manifest else DEFAULT_MCP_SCOPE)
+    if scope not in MCP_SCOPES:
+        raise DiagnosticError("RECORD_INVALID", "Devin MCP scope must be local, project or user.")
+    selected = selected_home(home, manifest)
+    mcp_config = (
+        Path(manifest["mcp_config"]).expanduser().resolve()
+        if manifest.get("mcp_config")
+        else mcp_config_path(project, scope, global_base)
+    )
+    base_report = dict(
+        version=__version__, client="devin", root=str(project.root), home=str(selected),
+        mcp_scope=scope, toolset="universal", tool_count=UNIVERSAL_TOOL_COUNT,
+        bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS["devin"],
+        desktop_verification="unverified", data_preserved=True,
+    )
+    if not manifest:
+        return dict(
+            **base_report, state="not_installed", dry_run=bool(dry_run),
+            removed_files=[], updated_files=[], backup_directory=None,
+            notes=["No MemWeave installation manifest found for this project."],
+        )
+    plan = {}
+    notes = []
+    if scope != "user":
+        try:
+            relative = mcp_config.relative_to(project.cursor).as_posix()
+        except ValueError:
+            relative = None
+        if relative is not None:
+            old = project.read(relative)
+            if old is not None:
+                new = remove_managed_host_config(project, relative, manifest.get("server"), force=force)
+                if new != old:
+                    plan[relative] = (old, new)
+    else:
+        notes.append("Global Devin MCP config is left untouched; remove manually if no longer needed.")
+    for relative in (SKILL, RULE):
+        old = project.read(relative)
+        if old is None:
+            continue
+        resource = manifest.get("resources", {}).get(relative, {})
+        if not force and resource.get("sha256") and fingerprint(old) != resource["sha256"]:
+            raise DiagnosticError("SETUP_CONFLICT", f"Managed resource was modified: {relative}.")
+        plan[relative] = (old, None)
+    manifest_old = project.read(MANIFEST)
+    if manifest_old is not None:
+        plan[MANIFEST] = (manifest_old, None)
+    removed = sorted(relative for relative, (_, new) in plan.items() if new is None)
+    updated = sorted(relative for relative, (_, new) in plan.items() if new is not None)
+    if dry_run:
+        return dict(
+            **base_report, state="dry_run" if plan else "not_installed",
+            dry_run=True, removed_files=removed, updated_files=updated,
+            backup_directory=None, notes=notes,
+        )
+    backup = apply_uninstall_plan(project, plan, backup_prefix="memweave-backups")
+    return dict(
+        **base_report, state="uninstalled" if plan else "not_installed",
+        dry_run=False, removed_files=removed, updated_files=updated,
+        backup_directory=backup, notes=notes,
+    )

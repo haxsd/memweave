@@ -23,6 +23,10 @@ COMMAND_HELP = {
     "check": "检查项目接入并可选执行协议探测",
     "export": "导出规范 Markdown 与校验清单 ZIP",
     "import": "从导出的 ZIP 备份校验并导入记忆库",
+    "memory": "知识库维护（原地刷新来源哈希）",
+    "review": "待复核任务列表与无新知识收口",
+    "uninstall": "安全卸载项目级或全局 MemWeave 接入（不动记忆库）",
+    "archive": "预览并归档旧已归档任务及其检查点/阶段/并行单元",
 }
 
 
@@ -49,11 +53,15 @@ def emit_error(error: DiagnosticError) -> None:
 def emit_installation(data: dict) -> None:
     state = data["state"]
     labels = {"installed": "接入已更新", "up_to_date": "接入已是当前版本",
-              "ready": "本机接入检查通过", "needs_attention": "本机接入需要修复"}
+              "ready": "本机接入检查通过", "needs_attention": "本机接入需要修复",
+              "uninstalled": "接入已卸载（记忆库已保留）", "not_installed": "未发现 MemWeave 接入",
+              "dry_run": "卸载预览（未写入）"}
     print(f"织忆 {data.get('version', __version__)} · {labels[state]}")
     print(f"项目：{data['root']}")
     if data.get("home"):
         print(f"记忆库：{data['home']}")
+    if data.get("data_preserved"):
+        print("记忆库数据已保留，未删除。")
     if data.get("toolset"):
         print(f"工具：{data['tool_count']} 个（通用）")
     for check in data.get("checks", []):
@@ -62,7 +70,7 @@ def emit_installation(data: dict) -> None:
             print(f"  修复：{check['fix']}")
     if data.get("backup_directory"):
         print(f"原配置备份：{data['backup_directory']}")
-    if data.get("protocol_verification") == "sdk_stdio":
+    if data.get("protocol_verification") == "stdlib_stdio":
         print("协议自检：通过；桌面加载和自动触发仍须在客户端核对。")
     elif state in ("installed", "up_to_date"):
         print("在已有客户端中重新加载 MemWeave 后核对工具列表；本命令不会打开窗口。")
@@ -180,14 +188,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--version", action="version", version=__version__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for command in ("init", "doctor", "serve", "config", "hook", "probe", "call", "ui", "recover", "rebuild", "demo", "setup", "check", "export", "import"):
+    for command in ("init", "doctor", "serve", "config", "hook", "probe", "call", "ui", "recover", "rebuild", "demo", "setup", "check", "export", "import", "uninstall", "archive"):
         subparser = subparsers.add_parser(
             command,
             help=COMMAND_HELP[command],
             description=COMMAND_HELP[command],
         )
         subparser.add_argument(
-            "--home", required=command not in ("setup", "check"), type=Path,
+            "--home", required=command not in ("setup", "check", "uninstall"), type=Path,
             help="记忆库目录；默认由 setup 写入的项目清单记录",
         )
         if command in ("serve", "config", "setup"):
@@ -234,6 +242,21 @@ def main(argv: list[str] | None = None) -> int:
             )
             if command == "check":
                 subparser.add_argument("--probe", action="store_true")
+        elif command == "uninstall":
+            subparser.add_argument("--root", type=Path, default=Path.cwd())
+            subparser.add_argument("--client", choices=("cursor", "codex", "devin", "claude-code", "antigravity"), default="cursor")
+            subparser.add_argument("--global-base", type=Path, help=argparse.SUPPRESS)
+            subparser.add_argument("--mcp-scope", choices=("local", "project", "user"), default=None)
+            subparser.add_argument("--dry-run", action="store_true", help="仅预览卸载计划，不修改文件")
+            subparser.add_argument("--force", action="store_true", help="允许卸载时覆盖或移除非标准受管改动")
+            subparser.add_argument("--json", action="store_true")
+        elif command == "archive":
+            subparser.add_argument("--older-than", required=True, type=int, help="仅归档早于指定天数的已归档任务")
+            subparser.add_argument("--output", type=Path, help="--apply 必填：归档备份 ZIP 路径")
+            archive_mode = subparser.add_mutually_exclusive_group()
+            archive_mode.add_argument("--dry-run", action="store_true", help="仅预览，不写入")
+            archive_mode.add_argument("--apply", action="store_true", help="先导出校验 ZIP 再删除旧记录")
+            subparser.add_argument("--force", action="store_true", help="允许覆盖已有 ZIP 输出")
     clients_parser = subparsers.add_parser("clients", help="批量巡检客户端接入")
     clients_subparsers = clients_parser.add_subparsers(dest="clients_command", required=True)
     clients_doctor = clients_subparsers.add_parser("doctor")
@@ -242,6 +265,23 @@ def main(argv: list[str] | None = None) -> int:
     clients_doctor.add_argument("--client", choices=("all", "cursor", "codex", "devin", "claude-code", "antigravity"), default="all")
     clients_doctor.add_argument("--fix", action="store_true")
     clients_doctor.add_argument("--json", action="store_true")
+    memory_parser = subparsers.add_parser("memory", help=COMMAND_HELP["memory"])
+    memory_subparsers = memory_parser.add_subparsers(dest="memory_command", required=True)
+    memory_refresh = memory_subparsers.add_parser("refresh-sources", help="原地刷新 active 知识的文件来源哈希")
+    memory_refresh.add_argument("--home", required=True, type=Path, help="记忆库目录")
+    memory_refresh.add_argument("--project", type=Path, help="仅处理指定项目根目录")
+    refresh_mode = memory_refresh.add_mutually_exclusive_group()
+    refresh_mode.add_argument("--dry-run", action="store_true", help="仅预览变化，不写入")
+    refresh_mode.add_argument("--apply", action="store_true", help="写入刷新后的来源哈希")
+    review_parser = subparsers.add_parser("review", help=COMMAND_HELP["review"])
+    review_subparsers = review_parser.add_subparsers(dest="review_command", required=True)
+    review_pending = review_subparsers.add_parser("pending", help="列出待复核的任务与阶段")
+    review_pending.add_argument("--home", required=True, type=Path, help="记忆库目录")
+    review_pending.add_argument("--project", type=Path, help="仅查看指定项目根目录")
+    review_close_empty = review_subparsers.add_parser("close-empty", help="人工确认无需沉淀新经验并完成空复核")
+    review_close_empty.add_argument("--home", required=True, type=Path, help="记忆库目录")
+    review_close_empty.add_argument("--task", required=True, help="任务 ID")
+    review_close_empty.add_argument("--summary", default="人工确认该任务无需沉淀新知识，完成空复核。", help="复核说明")
     arguments = parser.parse_args(argv)
     diagnostics = Diagnostics(arguments.home) if arguments.home is not None else None
     if arguments.command == "hook":
@@ -251,6 +291,24 @@ def main(argv: list[str] | None = None) -> int:
             from memweave.integrations import client_configuration
 
             print(client_configuration(arguments.client, arguments.kind, arguments.home, arguments.toolset, root=arguments.root))
+            return 0
+        if arguments.command == "uninstall":
+            from memweave.clients import get_adapter
+            adapter = get_adapter(arguments.client)
+            if arguments.client in ("cursor", "codex", "devin", "antigravity"):
+                data = adapter.uninstall(
+                    arguments.root, arguments.home, global_base=arguments.global_base,
+                    mcp_scope=arguments.mcp_scope, dry_run=arguments.dry_run, force=arguments.force,
+                )
+            else:
+                data = adapter.uninstall(
+                    arguments.root, arguments.home, dry_run=arguments.dry_run, force=arguments.force,
+                )
+            output = result(data)
+            if arguments.json:
+                print(json.dumps(output, ensure_ascii=False, indent=2))
+            else:
+                emit_installation(output["data"])
             return 0
         if arguments.command == "clients":
             from memweave.client_doctor import CLIENTS, doctor_clients
@@ -264,6 +322,45 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 emit_client_diagnosis(output["data"])
             return 1 if output["data"]["state"] == "needs_attention" else 0
+        if arguments.command == "memory":
+            from memweave.services import Service
+            service = Service(arguments.home)
+            project_id = None
+            if arguments.project is not None:
+                project = service._project_for_root(arguments.project)
+                if project is None:
+                    raise DiagnosticError("RECORD_NOT_FOUND", "Project root is not registered in this memory home.")
+                project_id = project["id"]
+            with service:
+                output = result(service.refresh_knowledge_sources(
+                    project_id=project_id, apply=bool(arguments.apply),
+                ))
+            print(json.dumps(output, ensure_ascii=False, indent=2))
+            return 0
+        if arguments.command == "review":
+            from memweave.services import Service
+            service = Service(arguments.home)
+            with service:
+                if arguments.review_command == "pending":
+                    project_id = None
+                    if arguments.project is not None:
+                        project = service._project_for_root(arguments.project)
+                        if project is None:
+                            raise DiagnosticError("RECORD_NOT_FOUND", "Project root is not registered in this memory home.")
+                        project_id = project["id"]
+                    output = result(service.pending_reviews(project_id=project_id))
+                else:
+                    task = service.task_read(arguments.task)
+                    output = result(service.memory_review_complete(
+                        task_id=task["id"],
+                        expected_revision=task["revision"],
+                        expected_etag=task["etag"],
+                        memory_ids=[],
+                        summary=arguments.summary,
+                        operation_id=f"cli-close-empty-{task['id']}-{task['revision']}",
+                    ))
+            print(json.dumps(output, ensure_ascii=False, indent=2))
+            return 0
         if arguments.command in ("setup", "check"):
             from memweave.clients import get_adapter
             if arguments.client == "devin":
@@ -370,6 +467,12 @@ def main(argv: list[str] | None = None) -> int:
             output = result(import_home(
                 arguments.home, arguments.input, strategy=arguments.strategy,
                 dry_run=arguments.dry_run, rebuild_index=not arguments.no_rebuild,
+            ))
+        elif arguments.command == "archive":
+            from memweave.archiving import archive_history
+            output = result(archive_history(
+                arguments.home, older_than_days=arguments.older_than,
+                output=arguments.output, apply=bool(arguments.apply), force=arguments.force,
             ))
         else:
             import asyncio

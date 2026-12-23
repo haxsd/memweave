@@ -1,16 +1,16 @@
 """One host adapter per supported client; the MCP core never changes per host."""
 
-from memweave.diagnostics import CLIENT_BOOTSTRAP_CHANNELS, DiagnosticError
+from memweave.diagnostics import CLIENT_BOOTSTRAP_CHANNELS, CLIENT_SUPPORT_TIERS, DiagnosticError
 
 from memweave.clients.base import ClientAdapter
 
 
 def _registry() -> dict[str, ClientAdapter]:
-    from memweave.clients.antigravity import check_antigravity, setup_antigravity
-    from memweave.clients.claude_code import check_claude_code, setup_claude_code
-    from memweave.codex_installation import check_codex, setup_codex
-    from memweave.devin_installation import check_devin, setup_devin
-    from memweave.installation import check_installation, setup_cursor
+    from memweave.clients.antigravity import check_antigravity, setup_antigravity, uninstall_antigravity
+    from memweave.clients.claude_code import check_claude_code, setup_claude_code, uninstall_claude_code
+    from memweave.codex_installation import check_codex, setup_codex, uninstall_codex
+    from memweave.devin_installation import check_devin, setup_devin, uninstall_devin
+    from memweave.installation import check_installation, setup_cursor, uninstall_cursor
 
     entries = (
         ClientAdapter(
@@ -21,6 +21,8 @@ def _registry() -> dict[str, ClientAdapter]:
             manifest_relative=".cursor/memweave.json",
             setup=setup_cursor,
             check=check_installation,
+            uninstall=uninstall_cursor,
+            support_tier=CLIENT_SUPPORT_TIERS["cursor"],
         ),
         ClientAdapter(
             name="codex",
@@ -30,6 +32,8 @@ def _registry() -> dict[str, ClientAdapter]:
             manifest_relative=".codex/memweave.json",
             setup=setup_codex,
             check=check_codex,
+            uninstall=uninstall_codex,
+            support_tier=CLIENT_SUPPORT_TIERS["codex"],
         ),
         ClientAdapter(
             name="devin",
@@ -39,6 +43,8 @@ def _registry() -> dict[str, ClientAdapter]:
             manifest_relative=".devin/memweave.json",
             setup=setup_devin,
             check=check_devin,
+            uninstall=uninstall_devin,
+            support_tier=CLIENT_SUPPORT_TIERS["devin"],
         ),
         ClientAdapter(
             name="claude-code",
@@ -48,6 +54,8 @@ def _registry() -> dict[str, ClientAdapter]:
             manifest_relative=".claude/memweave.json",
             setup=setup_claude_code,
             check=check_claude_code,
+            uninstall=uninstall_claude_code,
+            support_tier=CLIENT_SUPPORT_TIERS["claude-code"],
         ),
         ClientAdapter(
             name="antigravity",
@@ -57,6 +65,8 @@ def _registry() -> dict[str, ClientAdapter]:
             manifest_relative=".agents/plugins/memweave/memweave.json",
             setup=setup_antigravity,
             check=check_antigravity,
+            uninstall=uninstall_antigravity,
+            support_tier=CLIENT_SUPPORT_TIERS["antigravity"],
         ),
     )
     return {entry.name: entry for entry in entries}

@@ -106,7 +106,7 @@ class DevinSetupTests(unittest.TestCase):
         checked = check_devin(self.root, self.home, probe=True, global_base=self.global_base)
         self.assertEqual(checked["state"], "ready")
         self.assertEqual(checked["mcp_scope"], "local")
-        self.assertEqual(checked["protocol_verification"], "sdk_stdio")
+        self.assertEqual(checked["protocol_verification"], "stdlib_stdio")
         self.assertEqual(checked["desktop_verification"], "unverified")
         self.assertFalse(checked["hooks_installed"])
 

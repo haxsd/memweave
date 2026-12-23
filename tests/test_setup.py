@@ -264,7 +264,7 @@ class SetupTests(unittest.TestCase):
     def test_probe_uses_configured_stdio_without_creating_business_tasks(self):
         self.command("setup")
         checked = self.command("check", "--probe")["data"]
-        self.assertEqual(checked["protocol_verification"], "sdk_stdio")
+        self.assertEqual(checked["protocol_verification"], "stdlib_stdio")
         self.assertEqual(checked["desktop_verification"], "unverified")
         self.assertEqual(checked["active_task_count"], 0)
 

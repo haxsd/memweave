@@ -181,7 +181,7 @@ class AntigravitySetupTests(unittest.TestCase):
         setup_antigravity(self.root, self.home, global_base=self.global_base)
         checked = check_antigravity(self.root, self.home, probe=True, global_base=self.global_base)
         self.assertEqual(checked["state"], "ready")
-        self.assertEqual(checked["protocol_verification"], "sdk_stdio")
+        self.assertEqual(checked["protocol_verification"], "stdlib_stdio")
         self.assertEqual(checked["tool_count"], 17)
         self.assertEqual(checked["version"], __version__)
 
@@ -220,7 +220,7 @@ class AntigravitySetupTests(unittest.TestCase):
                 )
                 self.assertEqual(checked["state"], "ready")
                 self.assertEqual(checked["mcp_scope"], "user")
-                self.assertEqual(checked["protocol_verification"], "sdk_stdio")
+                self.assertEqual(checked["protocol_verification"], "stdlib_stdio")
                 self.assertFalse((Path(root) / PLUGIN_DIR).exists())
 
 

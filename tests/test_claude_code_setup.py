@@ -113,7 +113,7 @@ class ClaudeCodeSetupTests(unittest.TestCase):
         setup_claude_code(self.root, self.home)
         checked = check_claude_code(self.root, self.home, probe=True)
         self.assertEqual(checked["state"], "ready")
-        self.assertEqual(checked["protocol_verification"], "sdk_stdio")
+        self.assertEqual(checked["protocol_verification"], "stdlib_stdio")
 
     def test_manifest_is_validated(self):
         setup_claude_code(self.root, self.home)

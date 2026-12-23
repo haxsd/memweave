@@ -23,6 +23,8 @@ from memweave.clients.base import (
     merged_ignore,
     packaged_skill_bytes,
     read_utf8_text,
+    remove_managed_block,
+    remove_managed_host_config,
     validate_managed_block,
 )
 from memweave.diagnostics import (
@@ -31,6 +33,7 @@ from memweave.diagnostics import (
 from memweave.installation import (
     ProjectFiles,
     apply_plan,
+    apply_uninstall_plan,
     json_bytes,
     probe_installation,
     selected_home,
@@ -250,7 +253,7 @@ def check_claude_code(root, home=None, probe=False):
             check("protocol", valid, "已验证配置中的 stdio 服务版本、工具面和记忆库。")
             if valid:
                 output.update(
-                    protocol_verification="sdk_stdio",
+                    protocol_verification="stdlib_stdio",
                     active_task_count=verified["active_task_count"],
                 )
         except Exception:
@@ -261,7 +264,61 @@ def check_claude_code(root, home=None, probe=False):
     return output
 
 
+def uninstall_claude_code(root, home=None, *, dry_run=False, force=False):
+    project = ProjectFiles(root, directory=".")
+    manifest = manifest_data(project)
+    selected = selected_home(home, manifest)
+    base_report = dict(
+        version=__version__, client=CLIENT, root=str(project.root), home=str(selected),
+        toolset="universal", tool_count=UNIVERSAL_TOOL_COUNT,
+        bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS[CLIENT],
+        desktop_verification="unverified", data_preserved=True,
+    )
+    if not manifest:
+        return dict(
+            **base_report, state="not_installed", dry_run=bool(dry_run),
+            removed_files=[], updated_files=[], backup_directory=None,
+            notes=["No MemWeave installation manifest found for this project."],
+        )
+    plan = {}
+    mcp_old = project.read(MCP_CONFIG)
+    if mcp_old is not None:
+        mcp_new = remove_managed_host_config(project, MCP_CONFIG, manifest.get("server"), force=force)
+        if mcp_new != mcp_old:
+            plan[MCP_CONFIG] = (mcp_old, mcp_new)
+    claude_old = project.read(CLAUDE_MD)
+    if claude_old is not None:
+        previous_block = manifest.get("resources", {}).get(CLAUDE_MD, {}).get("sha256")
+        claude_new = remove_managed_block(project, CLAUDE_MD, previous_block, CLAUDE_MD, force=force)
+        if claude_new != claude_old:
+            plan[CLAUDE_MD] = (claude_old, claude_new)
+    skill_old = project.read(SKILL)
+    if skill_old is not None:
+        previous_skill = manifest.get("resources", {}).get(SKILL, {}).get("sha256")
+        if not force and previous_skill and fingerprint(skill_old) != previous_skill:
+            raise DiagnosticError("SETUP_CONFLICT", "Skill was modified; preserve it before uninstall or pass --force.")
+        plan[SKILL] = (skill_old, None)
+    manifest_old = project.read(MANIFEST)
+    if manifest_old is not None:
+        plan[MANIFEST] = (manifest_old, None)
+    removed = sorted(relative for relative, (_, new) in plan.items() if new is None)
+    updated = sorted(relative for relative, (_, new) in plan.items() if new is not None)
+    if dry_run:
+        return dict(
+            **base_report, state="dry_run" if plan else "not_installed",
+            dry_run=True, removed_files=removed, updated_files=updated,
+            backup_directory=None, notes=[],
+        )
+    backup = apply_uninstall_plan(project, plan, backup_prefix=".claude/memweave-backups")
+    return dict(
+        **base_report, state="uninstalled" if plan else "not_installed",
+        dry_run=False, removed_files=removed, updated_files=updated,
+        backup_directory=backup, notes=[],
+    )
+
+
 __all__ = [
     "MANIFEST", "MCP_CONFIG", "SKILL", "CLAUDE_MD", "CLAUDE_BLOCK", "GITIGNORE",
     "installation_plan", "manifest_data", "setup_claude_code", "check_claude_code",
+    "uninstall_claude_code",
 ]

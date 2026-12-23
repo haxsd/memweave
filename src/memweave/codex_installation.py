@@ -10,13 +10,14 @@ from memweave import __version__
 from memweave.clients.base import (
     MANAGED_BLOCK_PATTERN, MANAGED_INSTRUCTIONS_BLOCK, canonical_block, extract_managed_block,
     is_sha256, merge_managed_block, merged_ignore, packaged_skill_bytes, read_utf8_text,
-    validate_managed_block,
+    remove_managed_block, validate_managed_block,
 )
 from memweave.diagnostics import (
     CLIENT_BOOTSTRAP_CHANNELS, UNIVERSAL_TOOL_COUNT, DiagnosticError, Diagnostics,
 )
 from memweave.installation import (
-    ProjectFiles, apply_plan, fingerprint, json_bytes, probe_installation, selected_home,
+    ProjectFiles, apply_plan, apply_uninstall_plan, fingerprint, json_bytes,
+    probe_installation, selected_home,
 )
 from memweave.integrations import (
     CODEX_HOOK_EVENTS, CODEX_LEGACY_HOOK_EVENTS, client_configuration, codex_server_command,
@@ -400,8 +401,106 @@ def check_codex(root, home=None, probe=False, *, global_base=None, mcp_scope=Non
                      and Path(verified["home"]) == selected)
             check("protocol", valid, "已验证配置中的 stdio 服务版本、通用工具面、根目录和记忆库。")
             if valid:
-                output.update(protocol_verification="sdk_stdio", active_task_count=verified["active_task_count"])
+                output.update(protocol_verification="stdlib_stdio", active_task_count=verified["active_task_count"])
         except Exception:
             check("protocol", False, "配置中的 stdio 服务未完成协议自检。")
         output["state"] = "ready" if all(item["state"] == "ok" for item in checks) else "needs_attention"
     return output
+
+
+def uninstall_codex(root, home=None, *, global_base=None, mcp_scope=None, dry_run=False, force=False):
+    project = ProjectFiles(root, directory=".")
+    manifest = manifest_data(project)
+    scope = resolve_codex_scope(manifest, mcp_scope)
+    selected = selected_home(home, manifest)
+    base_report = dict(
+        version=__version__, client="codex", root=str(project.root), home=str(selected),
+        mcp_scope=scope, toolset="universal", tool_count=UNIVERSAL_TOOL_COUNT,
+        bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS["codex"],
+        desktop_verification="unverified", data_preserved=True,
+    )
+    if not manifest:
+        return dict(
+            **base_report, state="not_installed", dry_run=bool(dry_run),
+            removed_files=[], updated_files=[], backup_directory=None,
+            notes=["No MemWeave installation manifest found for this project."],
+        )
+    plan = {}
+    notes = []
+    agents_old = project.read(AGENTS)
+    if agents_old is not None:
+        previous_agents = manifest.get("resources", {}).get(AGENTS, {}).get("sha256")
+        agents_new = remove_managed_block(project, AGENTS, previous_agents, AGENTS, force=force)
+        if agents_new != agents_old:
+            plan[AGENTS] = (agents_old, agents_new)
+    if scope != "user":
+        for relative in (SKILL, ".agents/skills/memweave-continuity/.gitignore"):
+            old = project.read(relative)
+            if old is None:
+                continue
+            if relative == SKILL:
+                previous_hash = manifest.get("resources", {}).get(SKILL, {}).get("sha256")
+                if not force and previous_hash and fingerprint(old) != previous_hash:
+                    raise DiagnosticError("SETUP_CONFLICT", "Skill was modified; preserve it before uninstall or pass --force.")
+            plan[relative] = (old, None)
+    hooks_old = project.read(HOOKS)
+    if hooks_old is not None:
+        configuration = project.load(HOOKS)
+        hooks = configuration.get("hooks")
+        if isinstance(hooks, dict):
+            previous = manifest.get("hooks", {})
+            generated = generated_hooks(project, selected)
+            changed = False
+            for event in list(hooks):
+                groups = hooks.get(event) if isinstance(hooks.get(event), list) else []
+                retained = []
+                for group in groups:
+                    if group in previous.get(event, []) or group in generated.get(event, []):
+                        changed = True
+                        continue
+                    if owns_hook(group):
+                        if not force:
+                            raise DiagnosticError("SETUP_CONFLICT", f"Modified or unknown MemWeave Hook: {event}.")
+                        changed = True
+                        continue
+                    retained.append(group)
+                if retained:
+                    hooks[event] = retained
+                else:
+                    hooks.pop(event, None)
+                    changed = True
+            if changed:
+                if not hooks and set(configuration.keys()) <= {"hooks"}:
+                    plan[HOOKS] = (hooks_old, None)
+                else:
+                    plan[HOOKS] = (hooks_old, json_bytes(configuration))
+    if scope != "user":
+        config_old = project.read(CONFIG)
+        if config_old is not None:
+            config = read_config(project)
+            servers = config.get("mcp_servers")
+            if isinstance(servers, Mapping) and "memweave" in servers:
+                existing = servers.get("memweave")
+                if not force and manifest.get("server") is not None and existing != manifest.get("server"):
+                    raise DiagnosticError("SETUP_CONFLICT", "Existing MemWeave MCP differs in .codex/config.toml; preserve or pass --force.")
+                del servers["memweave"]
+                plan[CONFIG] = (config_old, tomlkit.dumps(config).encode("utf-8"))
+    else:
+        notes.append("Global Codex config.toml and global Skill are left untouched; remove manually if no longer needed.")
+    manifest_old = project.read(MANIFEST)
+    if manifest_old is not None:
+        plan[MANIFEST] = (manifest_old, None)
+    removed = sorted(relative for relative, (_, new) in plan.items() if new is None)
+    updated = sorted(relative for relative, (_, new) in plan.items() if new is not None)
+    if dry_run:
+        return dict(
+            **base_report, state="dry_run" if plan else "not_installed",
+            dry_run=True, removed_files=removed, updated_files=updated,
+            backup_directory=None, notes=notes,
+        )
+    backup = apply_uninstall_plan(project, plan, backup_prefix=".codex/memweave-backups")
+    return dict(
+        **base_report, state="uninstalled" if plan else "not_installed",
+        dry_run=False, removed_files=removed, updated_files=updated,
+        backup_directory=backup, notes=notes,
+    )

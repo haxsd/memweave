@@ -12,7 +12,7 @@ from importlib.resources import files
 from typing import Callable
 
 from memweave.diagnostics import DiagnosticError
-from memweave.installation import fingerprint, merged_ignore as merged_ignore
+from memweave.installation import fingerprint, json_bytes, merged_ignore as merged_ignore
 
 
 MANAGED_BLOCK_BEGIN = "<!-- memweave:begin -->"
@@ -64,6 +64,8 @@ class ClientAdapter:
     manifest_relative: str
     setup: Callable
     check: Callable
+    uninstall: Callable | None = None
+    support_tier: str = "tier2_managed"
 
 
 def packaged_skill_bytes() -> bytes:
@@ -157,3 +159,51 @@ def managed_host_config(project, relative, server, previous):
         )
     servers["memweave"] = server
     return document
+
+
+def remove_managed_block(project, relative, previous_hash, label, *, force=False):
+    """Remove one managed instruction block, preserving surrounding user text."""
+    raw = project.read(relative)
+    if raw is None:
+        return None
+    text_value = read_utf8_text(project, relative, label)
+    existing = extract_managed_block(text_value, label)
+    if existing is None:
+        if previous_hash and not force:
+            raise DiagnosticError(
+                "SETUP_CONFLICT",
+                f"Managed {label} block was removed; restore it or pass --force to uninstall.",
+            )
+        return raw
+    canonical = canonical_block(existing)
+    if not force and previous_hash and fingerprint(canonical.encode("utf-8")) != previous_hash:
+        raise DiagnosticError(
+            "SETUP_CONFLICT",
+            f"Managed {label} block was modified; preserve it before uninstall or pass --force.",
+        )
+    remaining = MANAGED_BLOCK_PATTERN.sub("", text_value, count=1)
+    remaining = re.sub(r"\n{3,}", "\n\n", remaining).strip()
+    if not remaining:
+        return None
+    return (remaining + "\n").encode("utf-8")
+
+
+def remove_managed_host_config(project, relative, previous_server, *, force=False):
+    """Remove MemWeave from a JSON mcpServers map while keeping other servers."""
+    raw = project.read(relative)
+    if raw is None:
+        return None
+    document = project.load(relative)
+    servers = document.get("mcpServers")
+    if not isinstance(servers, dict) or "memweave" not in servers:
+        return raw
+    existing = servers.get("memweave")
+    if not force and previous_server is not None and existing != previous_server:
+        raise DiagnosticError(
+            "SETUP_CONFLICT",
+            f"MemWeave MCP entry differs in {relative}; preserve it or pass --force to uninstall.",
+        )
+    del servers["memweave"]
+    if not servers and set(document.keys()) == {"mcpServers"}:
+        return None
+    return json_bytes(document)

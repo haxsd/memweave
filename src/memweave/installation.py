@@ -358,6 +358,42 @@ def apply_plan(project, plan, backup_prefix="memweave-backups"):
     return str(project.path(backup)) if backup else None
 
 
+def apply_uninstall_plan(project, plan, backup_prefix="memweave-backups"):
+    backup = backup_prefix + "/" + uuid4().hex if any(old is not None for old, _ in plan.values()) else None
+    if backup:
+        for relative, (old, _) in plan.items():
+            if old is not None:
+                replace_file(project.path(backup + "/" + relative), old)
+    applied = []
+    try:
+        for relative, (old, new) in plan.items():
+            if project.read(relative) != old:
+                raise DiagnosticError("SETUP_CONFLICT", "Project configuration changed during uninstall; retry.")
+            path = project.path(relative)
+            if new is None:
+                path.unlink(missing_ok=True)
+                parent = path.parent
+                stop = project.cursor.resolve()
+                while parent != stop and parent.is_relative_to(stop):
+                    try:
+                        parent.rmdir()
+                    except OSError:
+                        break
+                    parent = parent.parent
+            else:
+                replace_file(path, new)
+            applied.append((relative, old, new))
+    except (OSError, DiagnosticError):
+        for relative, old, new in reversed(applied):
+            path = project.path(relative)
+            if old is not None:
+                replace_file(path, old)
+            elif new is not None:
+                path.unlink(missing_ok=True)
+        raise
+    return str(project.path(backup)) if backup else None
+
+
 def setup_cursor(root, home=None, toolset=None, *, global_base=None, mcp_scope=None):
     project = ProjectFiles(root)
     manifest = load_manifest(project)
@@ -386,12 +422,99 @@ def setup_cursor(root, home=None, toolset=None, *, global_base=None, mcp_scope=N
                 changed_files=list(plan), backup_directory=backup, desktop_verification="unverified")
 
 
+def uninstall_cursor(root, home=None, *, global_base=None, mcp_scope=None, dry_run=False, force=False):
+    from memweave.clients.base import remove_managed_host_config
+
+    project = ProjectFiles(root)
+    manifest = load_manifest(project)
+    scope = resolve_cursor_scope(manifest, mcp_scope)
+    selected = selected_home(home, manifest)
+    base_report = dict(
+        version=__version__, client="cursor", root=str(project.root), home=str(selected),
+        mcp_scope=scope, toolset=UNIVERSAL_TOOLSET, tool_count=UNIVERSAL_TOOL_COUNT,
+        bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS["cursor"],
+        desktop_verification="unverified", data_preserved=True,
+    )
+    if not manifest:
+        return dict(
+            **base_report, state="not_installed", dry_run=bool(dry_run),
+            removed_files=[], updated_files=[], backup_directory=None,
+            notes=["No MemWeave installation manifest found for this project."],
+        )
+    plan = {}
+    notes = []
+    for relative, resource in manifest.get("resources", {}).items():
+        if not resource.get("managed", True):
+            continue
+        old = project.read(relative)
+        if old is None:
+            continue
+        if not force and fingerprint(old) != resource["sha256"]:
+            raise DiagnosticError("SETUP_CONFLICT", f"Managed resource was modified: {relative}.")
+        plan[relative] = (old, None)
+    hooks_old = project.read("hooks.json")
+    if hooks_old is not None:
+        configuration = project.load("hooks.json")
+        hooks = configuration.get("hooks")
+        if isinstance(hooks, dict):
+            previous = manifest.get("hooks", {})
+            generated = json.loads(client_configuration("cursor", "hooks", selected))["hooks"]
+            changed = False
+            for event in list(hooks):
+                entries = hooks.get(event) if isinstance(hooks.get(event), list) else []
+                retained = []
+                for entry in entries:
+                    if entry in previous.get(event, []) or entry in generated.get(event, []):
+                        changed = True
+                        continue
+                    if owns_cursor_hook(entry):
+                        if not force:
+                            raise DiagnosticError("SETUP_CONFLICT", f"Modified or unknown MemWeave Hook: {event}.")
+                        changed = True
+                        continue
+                    retained.append(entry)
+                if retained:
+                    hooks[event] = retained
+                else:
+                    hooks.pop(event, None)
+                    changed = True
+            if changed:
+                if not hooks and set(configuration.keys()) <= {"version", "hooks"}:
+                    plan["hooks.json"] = (hooks_old, None)
+                else:
+                    plan["hooks.json"] = (hooks_old, json_bytes(configuration))
+    if scope != "user":
+        mcp_old = project.read("mcp.json")
+        if mcp_old is not None:
+            mcp_new = remove_managed_host_config(project, "mcp.json", manifest.get("server"), force=force)
+            if mcp_new != mcp_old:
+                plan["mcp.json"] = (mcp_old, mcp_new)
+    else:
+        notes.append("Global Cursor MCP and Skill are left untouched; remove manually if no longer needed.")
+    manifest_old = project.read("memweave.json")
+    if manifest_old is not None:
+        plan["memweave.json"] = (manifest_old, None)
+    removed = sorted(relative for relative, (_, new) in plan.items() if new is None)
+    updated = sorted(relative for relative, (_, new) in plan.items() if new is not None)
+    if dry_run:
+        return dict(
+            **base_report, state="dry_run" if plan else "not_installed",
+            dry_run=True, removed_files=removed, updated_files=updated,
+            backup_directory=None, notes=notes,
+        )
+    backup = apply_uninstall_plan(project, plan)
+    return dict(
+        **base_report, state="uninstalled" if plan else "not_installed",
+        dry_run=False, removed_files=removed, updated_files=updated,
+        backup_directory=backup, notes=notes,
+    )
+
+
 async def probe_installation(server, root):
-    from mcp import Client
-    from mcp.client.stdio import StdioServerParameters
+    from memweave.stdio_client import StdioMCPClient
 
     async with asyncio.timeout(25):
-        async with Client(StdioServerParameters(**server, cwd=str(root)), read_timeout_seconds=10) as client:
+        async with StdioMCPClient(server, read_timeout=10.0, cwd=str(root)) as client:
             tools = (await client.list_tools()).tools
             status = await client.call_tool("memweave_system_status")
             prepared = await client.call_tool("memweave_workspace_prepare", {"root": str(root), "intent": "inspect"})
@@ -555,7 +678,7 @@ def check_installation(root, home=None, probe=False, *, global_base=None, mcp_sc
                      and verified["tool_count"] == output["tool_count"] and Path(verified["home"]) == home)
             check("protocol", valid, "Configured service version, universal tool surface, root and memory home verified.")
             if valid:
-                output.update(protocol_verification="sdk_stdio", active_task_count=verified["active_task_count"])
+                output.update(protocol_verification="stdlib_stdio", active_task_count=verified["active_task_count"])
         except Exception:
             check("protocol", False, "Configured stdio service could not complete the self-check.")
         output["state"] = "ready" if all(item["state"] == "ok" for item in checks) else "needs_attention"

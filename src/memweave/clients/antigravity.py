@@ -26,6 +26,7 @@ from memweave.diagnostics import (
 from memweave.installation import (
     ProjectFiles,
     apply_plan,
+    apply_uninstall_plan,
     fingerprint,
     json_bytes,
     probe_installation,
@@ -401,7 +402,7 @@ def check_antigravity(root, home=None, probe=False, *, global_base=None, mcp_sco
             check("protocol", valid, "已验证插件配置的 stdio 服务版本、工具面和记忆库。")
             if valid:
                 output.update(
-                    protocol_verification="sdk_stdio",
+                    protocol_verification="stdlib_stdio",
                     active_task_count=verified["active_task_count"],
                 )
         except Exception:
@@ -412,10 +413,84 @@ def check_antigravity(root, home=None, probe=False, *, global_base=None, mcp_sco
     return output
 
 
+def uninstall_antigravity(root, home=None, *, global_base=None, mcp_scope=None, dry_run=False, force=False):
+    project = ProjectFiles(root, directory=".agents")
+    scope = resolve_scope(project.root, global_base, mcp_scope)
+    files = _plugin_files(project.root, scope, global_base)
+    for candidate in (files.cursor, files.cursor.parent):
+        if candidate.is_symlink() or candidate.is_junction():
+            raise DiagnosticError(
+                "SETUP_CONFLICT", "Linked Antigravity plugin paths are not supported.",
+            )
+    manifest = manifest_data(files, project.root)
+    selected = selected_home(home, manifest)
+    base_report = dict(
+        version=__version__, client=CLIENT, root=str(project.root), home=str(selected),
+        mcp_scope=scope, toolset="universal", tool_count=UNIVERSAL_TOOL_COUNT,
+        bootstrap_channel=CLIENT_BOOTSTRAP_CHANNELS[CLIENT],
+        desktop_verification="unverified", data_preserved=True,
+    )
+    if not manifest:
+        return dict(
+            **base_report, state="not_installed", dry_run=bool(dry_run),
+            removed_files=[], updated_files=[], backup_directory=None,
+            notes=["No MemWeave plugin manifest found at the selected scope."],
+        )
+    plan = {}
+    for relative in (PLUGIN_MANIFEST, RULE, SKILL):
+        old = files.read(relative)
+        if old is None:
+            continue
+        resource = manifest.get("resources", {}).get(relative, {})
+        if not force and resource.get("sha256") and fingerprint(old) != resource["sha256"]:
+            raise DiagnosticError("SETUP_CONFLICT", f"Managed Antigravity resource was modified: {relative}.")
+        plan[relative] = (old, None)
+    mcp_old = files.read(MCP_CONFIG)
+    if mcp_old is not None:
+        document = files.load(MCP_CONFIG)
+        servers = document.get("mcpServers")
+        if isinstance(servers, dict) and "memweave" in servers:
+            existing = servers.get("memweave")
+            if not force and manifest.get("server") is not None and existing != manifest.get("server"):
+                raise DiagnosticError("SETUP_CONFLICT", "MemWeave MCP differs in plugin mcp_config.json; preserve or pass --force.")
+            del servers["memweave"]
+            remaining = {k: v for k, v in document.items() if k != "mcpServers"}
+            if servers:
+                remaining["mcpServers"] = servers
+            plan[MCP_CONFIG] = (mcp_old, json_bytes(remaining) if remaining else None)
+    hooks_old = files.read(HOOKS_CONFIG)
+    if hooks_old is not None:
+        document = files.load(HOOKS_CONFIG)
+        if HOOK_NAME in document:
+            existing = document.get(HOOK_NAME)
+            previous = manifest.get("hooks", {}).get(HOOK_NAME)
+            if not force and previous is not None and existing != previous:
+                raise DiagnosticError("SETUP_CONFLICT", "Modified or unknown MemWeave Hook: SessionStart.")
+            del document[HOOK_NAME]
+            plan[HOOKS_CONFIG] = (hooks_old, json_bytes(document) if document else None)
+    manifest_old = files.read(MANIFEST)
+    if manifest_old is not None:
+        plan[MANIFEST] = (manifest_old, None)
+    removed = sorted(relative for relative, (_, new) in plan.items() if new is None)
+    updated = sorted(relative for relative, (_, new) in plan.items() if new is not None)
+    if dry_run:
+        return dict(
+            **base_report, state="dry_run" if plan else "not_installed",
+            dry_run=True, removed_files=removed, updated_files=updated,
+            backup_directory=None, notes=[],
+        )
+    backup = apply_uninstall_plan(files, plan, backup_prefix="memweave-backups")
+    return dict(
+        **base_report, state="uninstalled" if plan else "not_installed",
+        dry_run=False, removed_files=removed, updated_files=updated,
+        backup_directory=backup, notes=[],
+    )
+
+
 __all__ = [
     "MANIFEST", "MCP_CONFIG", "PLUGIN_DIR", "PLUGIN_MANIFEST", "HOOKS_CONFIG",
     "HOOK_NAME", "RULE", "SKILL", "GITIGNORE", "IGNORE_LINES", "MCP_SCOPES",
     "antigravity_global_mcp_path", "check_antigravity", "global_plugin_root",
     "installation_plan", "manifest_data", "plugin_directory", "plugin_manifest_data",
-    "resolve_scope", "rule_text", "setup_antigravity",
+    "resolve_scope", "rule_text", "setup_antigravity", "uninstall_antigravity",
 ]

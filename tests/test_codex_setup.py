@@ -64,7 +64,7 @@ class CodexSetupTests(unittest.TestCase):
         self.assertIn("<!-- memweave:end -->", agents)
         checked = self.command("check", "--probe")
         self.assertEqual(checked["state"], "ready")
-        self.assertEqual(checked["protocol_verification"], "sdk_stdio")
+        self.assertEqual(checked["protocol_verification"], "stdlib_stdio")
         self.assertEqual(checked["hook_trust"], "requires_host_review")
         self.assertEqual(checked["desktop_verification"], "unverified")
         self.assertEqual(

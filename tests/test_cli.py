@@ -313,6 +313,80 @@ class CliTests(unittest.TestCase):
         status = json.loads(self.command("doctor").stdout)["data"]
         self.assertEqual(status["hook_receipt_count"], 1)
 
+    def test_memory_refresh_sources_and_review_cli_commands(self):
+        self.initialize()
+        project_root = Path(self.temporary.name).resolve() / "review-proj"
+        project_root.mkdir()
+        (project_root / "guide.md").write_text("v1\n", encoding="utf-8")
+        registered = self.command("call", "project_register", input_text=json.dumps({
+            "root": str(project_root), "name": "CLI 复核项目", "operation_id": "cli-proj",
+        }))
+        self.assertEqual(registered.returncode, 0, registered.stderr)
+        project_id = json.loads(registered.stdout)["data"]["id"]
+        written = self.command("call", "memory_write", input_text=json.dumps({
+            "project_id": project_id,
+            "title": "CLI 刷新来源",
+            "body": "刷新来源哈希不改变 memory_id。",
+            "sources": [
+                {"type": "file", "reference": "guide.md"},
+                {"type": "user", "reference": "输入"},
+            ],
+            "evidence": [{"kind": "file", "reference": "guide.md", "summary": "ok"}],
+            "status": "active",
+            "operation_id": "cli-refresh-memory",
+        }, ensure_ascii=False))
+        self.assertEqual(written.returncode, 0, written.stderr)
+        memory_id = json.loads(written.stdout)["data"]["id"]
+        (project_root / "guide.md").write_text("v2\n", encoding="utf-8")
+
+        dry = self.command("memory", "refresh-sources", "--project", str(project_root), "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        dry_data = json.loads(dry.stdout)["data"]
+        self.assertTrue(dry_data["dry_run"])
+        self.assertEqual(dry_data["eligible_count"], 1)
+        self.assertEqual(dry_data["items"][0]["id"], memory_id)
+
+        applied = self.command("memory", "refresh-sources", "--project", str(project_root), "--apply")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        applied_data = json.loads(applied.stdout)["data"]
+        self.assertFalse(applied_data["dry_run"])
+        self.assertEqual(applied_data["refreshed_count"], 1)
+        self.assertEqual(applied_data["refreshed"][0]["id"], memory_id)
+
+        task_opened = self.command("call", "task_open", input_text=json.dumps({
+            "project_id": project_id,
+            "title": "待复核任务",
+            "goal": "验证 CLI 空复核闭环",
+            "acceptance": ["完成"],
+            "operation_id": "cli-review-task",
+        }, ensure_ascii=False))
+        self.assertEqual(task_opened.returncode, 0, task_opened.stderr)
+        task = json.loads(task_opened.stdout)["data"]
+        closed = self.command("call", "task_close", input_text=json.dumps({
+            "task_id": task["id"],
+            "expected_revision": task["revision"],
+            "expected_etag": task["etag"],
+            "outcome": "completed",
+            "summary": "完成",
+            "acceptance_results": {"完成": "已确认"},
+            "operation_id": "cli-review-close",
+        }, ensure_ascii=False))
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+
+        pending = self.command("review", "pending", "--project", str(project_root))
+        self.assertEqual(pending.returncode, 0, pending.stderr)
+        pending_data = json.loads(pending.stdout)["data"]
+        self.assertEqual(pending_data["counts"]["pending_review_tasks"], 1)
+        self.assertEqual(pending_data["tasks"][0]["id"], task["id"])
+
+        closed_empty = self.command(
+            "review", "close-empty", "--task", task["id"], "--summary", "无需沉淀新知识",
+        )
+        self.assertEqual(closed_empty.returncode, 0, closed_empty.stderr)
+        reviewed = self.command("call", "task_read", input_text=json.dumps({"task_id": task["id"]}))
+        self.assertEqual(reviewed.returncode, 0, reviewed.stderr)
+        self.assertEqual(json.loads(reviewed.stdout)["data"]["consolidation_status"], "reviewed")
+
     def test_serve_requires_an_initialized_home_and_keeps_stdout_clean(self):
         completed = self.command("serve")
         self.assertEqual(completed.returncode, 1)
