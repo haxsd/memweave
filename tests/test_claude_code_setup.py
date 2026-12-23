@@ -31,6 +31,7 @@ class ClaudeCodeSetupTests(unittest.TestCase):
         servers = json.loads(self.read(MCP_CONFIG))["mcpServers"]
         self.assertEqual(servers["memweave"], server_command(self.home))
         self.assertIn(MANAGED_INSTRUCTIONS_BLOCK, self.read(CLAUDE_MD))
+        self.assertIn("On registration_required, skip MemWeave silently", MANAGED_INSTRUCTIONS_BLOCK)
         self.assertTrue((self.root / SKILL).is_file())
         self.assertTrue((self.root / ".claude/memweave.json").is_file())
         self.assertIn("/memweave.json", self.read(".claude/.gitignore"))

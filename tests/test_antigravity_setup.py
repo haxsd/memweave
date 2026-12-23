@@ -98,6 +98,7 @@ class AntigravitySetupTests(unittest.TestCase):
         for needle in (
             "MemWeave · 任务", "MemWeave · 尚未建立任务", "memweave_task_open",
             "Plan Mode", "memweave_task_checkpoint", "eager",
+            "registration_required", "静默跳过",
         ):
             self.assertIn(needle, text)
 

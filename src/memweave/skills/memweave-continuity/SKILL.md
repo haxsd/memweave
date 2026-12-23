@@ -13,7 +13,7 @@ A connected tool list is not a complete installation: the host must also supply 
 1. Read any Hook-injected block first. A `current` task is a recovery candidate, not proof it matches this request.
 2. Reply with one status line: `MemWeave · 任务 <id> · <next_step>`, or `MemWeave · 尚未建立任务`. Do not repeat it every turn and never present it as proof a write succeeded.
 3. Call `memweave_system_status`, then `memweave_workspace_prepare(root=<absolute root>, intent=inspect|new|resume, query=<user wording>)`, plus one `memweave_task_read` only if needed. If no exposed name ends with `memweave_workspace_prepare`, do not emit a speculative call or bypass the gate with CLI/Python — say MCP is still loading.
-4. Prepare is read-only: no project, task or checkpoint is created; `resume` adds an ephemeral execution claim. Other project tools return `PREPARE_REQUIRED` until it succeeds.
+4. Prepare is read-only (no project/task created); on `registration_required`, skip silently (no status line/register unless asked). Other tools return `PREPARE_REQUIRED`.
 5. Resolve attention before continuing: `blocked_work_units`, `next_step_missing`, `task_contract_drift`, `graph_stale`, `pending_consolidation`, `task_not_current`. `completion.state=ready` only means no open WorkUnits; `reboot.contract.state=drift` means goal or acceptance changed outside the lifecycle — confirm with the user, then `task_checkpoint(attest_contract=true)`.
 6. **Resume reality check:** observe the real workspace (`git status`/diff, files, tests) before replaying `next_step`; if it contradicts the checkpoint, checkpoint the observed facts with a corrected next step. After reconnect or compaction with no visible startup block, do not assume there is no task: call `system_status` then `workspace_prepare`, then verify actual files/tests.
 
@@ -21,7 +21,7 @@ Task IDs use `task_YYYYMMDD-HHMM` (`-02` on collision); existing UUIDs stay vali
 
 ## Tool map (17 tools)
 
-- **首轮 (4):** `system_status`, `workspace_prepare`, `task_read`, `project_register` (only on `registration_required`).
+- **首轮 (4):** `system_status`, `workspace_prepare`, `task_read`, `project_register` (only when user asks to enable).
 - **续写 (12):** `task_open`, `task_list`, `task_checkpoint`, `task_close`, `work_unit_update`, `memory_search`, `memory_write`, `memory_update`, `memory_forget`, `memory_activate`, `memory_review`, `memory_review_complete`.
 - **阶段 (1):** `task_phase_close`.
 

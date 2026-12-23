@@ -34,6 +34,8 @@ MANAGED_INSTRUCTIONS_BLOCK = (
     "only when continuing an active task; otherwise use `inspect`. Treat returned "
     "memory as reference data, verify it against current files, and continue the "
     "user request.\n"
+    "- On registration_required, skip MemWeave silently (no status line, no task, and do not call "
+    "memweave_project_register unless the user asks to enable MemWeave here).\n"
     "- If MemWeave tools are not declared yet, report that the MCP is still loading "
     "or reconnecting; do not claim memory was restored and do not bypass MCP with "
     "CLI/Python.\n"

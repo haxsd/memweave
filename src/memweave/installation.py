@@ -42,13 +42,16 @@ class ProjectFiles:
 
     def path(self, relative):
         path = self.cursor / relative
-        if not path.resolve().is_relative_to(self.cursor.resolve()):
-            raise DiagnosticError("SETUP_CONFLICT", "Project configuration path escapes .cursor.")
+        chain = []
         for parent in (path, *path.parents):
             if parent == self.root:
                 break
-            if parent.is_symlink() or parent.is_junction():
+            chain.append(parent)
+        for candidate in reversed(chain):
+            if candidate.is_symlink() or candidate.is_junction():
                 raise DiagnosticError("SETUP_CONFLICT", "Linked configuration paths are not supported.")
+        if not path.resolve().is_relative_to(self.cursor.resolve()):
+            raise DiagnosticError("SETUP_CONFLICT", "Project configuration path escapes .cursor.")
         return path
 
     def read(self, relative):
@@ -84,6 +87,14 @@ def cursor_global_skill_path(global_base=None):
 
 def cursor_manifest_scope(manifest):
     return manifest.get("mcp_scope") or "project"
+
+
+def resolve_cursor_scope(manifest, mcp_scope=None):
+    if mcp_scope is None:
+        return cursor_manifest_scope(manifest)
+    if mcp_scope not in ("local", "project", "user"):
+        raise DiagnosticError("RECORD_INVALID", "Cursor MCP scope must be project or user.")
+    return "user" if mcp_scope == "user" else "project"
 
 
 def load_manifest(project):
@@ -167,6 +178,7 @@ def rule_text(root, mcp_scope="project"):
         "未 prepare 前其他项目工具返回 PREPARE_REQUIRED。\n"
         "- 多步任务在 prepare 后必须落实任务归属：续接匹配的 current 任务，或调用 memweave_task_open 建新任务；"
         "禁止只调一次 inspect 就空手推进长任务。\n"
+        "- 返回 registration_required 时静默跳过：不显示状态行、不建任务，除非用户要求否则不调用 project_register。\n"
         "- 默认删除，不默认保留：只晋升跨任务稳定、删掉会明显更容易重复犯错的约束，"
         "并重写为单一不变量；任务进度、版本快照留在任务记录。状态、接续先用 reboot 摘要与 task_read。\n"
         + STARTUP_FALLBACK +
@@ -350,12 +362,13 @@ def setup_cursor(root, home=None, toolset=None, *, global_base=None, mcp_scope=N
     project = ProjectFiles(root)
     manifest = load_manifest(project)
     home = selected_home(home, manifest)
-    scope = "user" if mcp_scope == "user" else cursor_manifest_scope(manifest)
+    scope = resolve_cursor_scope(manifest, mcp_scope)
     installation_plan(project, home, toolset, manifest, mcp_scope=scope)
     project.cursor.mkdir(parents=True, exist_ok=True)
     try:
         with FileLock(project.path(".memweave-setup.lock"), timeout=3):
             manifest = load_manifest(project)
+            scope = resolve_cursor_scope(manifest, mcp_scope)
             plan = installation_plan(project, home, toolset, manifest, mcp_scope=scope)
             service = Service(home)
             service.initialize()
@@ -403,7 +416,7 @@ def check_installation(root, home=None, probe=False, *, global_base=None, mcp_sc
 
     try:
         manifest = load_manifest(project)
-        scope = "user" if mcp_scope == "user" else cursor_manifest_scope(manifest)
+        scope = resolve_cursor_scope(manifest, mcp_scope)
         home = selected_home(home, manifest)
         check("installation", bool(manifest), "项目安装清单存在。")
         if not manifest:

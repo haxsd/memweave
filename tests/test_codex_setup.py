@@ -107,6 +107,36 @@ class CodexSetupTests(unittest.TestCase):
         self.assertEqual(checked["state"], "ready")
         self.assertEqual(checked["mcp_scope"], "user")
 
+    def test_codex_can_switch_from_user_back_to_project_scope(self):
+        global_base = Path(self.temporary.name).resolve() / "global"
+        (global_base / ".codex").mkdir(parents=True)
+        from memweave.integrations import codex_server_command
+        server = codex_server_command(self.home)
+        (global_base / ".codex" / "config.toml").write_text(
+            tomlkit.dumps({"mcp_servers": {"memweave": server}}),
+            encoding="utf-8",
+        )
+        installed = self.command(
+            "setup", "--mcp-scope", "user", "--global-base", str(global_base),
+        )
+        self.assertEqual(installed["mcp_scope"], "user")
+
+        switched = self.command(
+            "setup", "--mcp-scope", "project", "--global-base", str(global_base),
+        )
+        self.assertEqual(switched["state"], "installed")
+        self.assertEqual(switched["mcp_scope"], "project")
+        config = tomllib.loads((self.root / ".codex/config.toml").read_text(encoding="utf-8"))
+        self.assertIn("memweave", config["mcp_servers"])
+        self.assertTrue((self.root / ".agents/skills/memweave-continuity/SKILL.md").is_file())
+        manifest = json.loads((self.root / ".codex/memweave.json").read_text(encoding="utf-8"))
+        self.assertNotEqual(manifest.get("mcp_scope"), "user")
+        checked = self.command(
+            "check", "--mcp-scope", "project", "--global-base", str(global_base),
+        )
+        self.assertEqual(checked["state"], "ready")
+        self.assertEqual(checked["mcp_scope"], "project")
+
     def test_codex_creates_agents_block_when_agents_file_is_absent(self):
         self.assertFalse((self.root / "AGENTS.md").exists())
         self.command("setup")

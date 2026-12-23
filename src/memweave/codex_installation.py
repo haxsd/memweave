@@ -57,6 +57,14 @@ def codex_manifest_scope(manifest):
     return manifest.get("mcp_scope") or "project"
 
 
+def resolve_codex_scope(manifest, mcp_scope=None):
+    if mcp_scope is None:
+        return codex_manifest_scope(manifest)
+    if mcp_scope not in ("local", "project", "user"):
+        raise DiagnosticError("RECORD_INVALID", "Codex MCP scope must be project or user.")
+    return "user" if mcp_scope == "user" else "project"
+
+
 def report(project, home, toolset=None, mcp_scope="project", **fields):
     return dict(
         version=__version__, client="codex", root=str(project.root), home=str(home),
@@ -259,13 +267,13 @@ def setup_codex(root, home=None, toolset=None, *, global_base=None, mcp_scope=No
     try:
         manifest = manifest_data(project)
         selected = selected_home(home, manifest)
-        scope = "user" if mcp_scope == "user" else codex_manifest_scope(manifest)
+        scope = resolve_codex_scope(manifest, mcp_scope)
         installation_plan(project, selected, toolset, manifest, mcp_scope=scope)
         project.path(".codex").mkdir(parents=True, exist_ok=True)
         with FileLock(project.path(".codex/.memweave-setup.lock"), timeout=3):
             manifest = manifest_data(project)
             selected = selected_home(home, manifest)
-            scope = "user" if mcp_scope == "user" else codex_manifest_scope(manifest)
+            scope = resolve_codex_scope(manifest, mcp_scope)
             plan = installation_plan(project, selected, toolset, manifest, mcp_scope=scope)
             service = Service(selected)
             service.initialize()
@@ -298,7 +306,7 @@ def check_codex(root, home=None, probe=False, *, global_base=None, mcp_scope=Non
 
     try:
         manifest = manifest_data(project)
-        scope = "user" if mcp_scope == "user" else codex_manifest_scope(manifest)
+        scope = resolve_codex_scope(manifest, mcp_scope)
         selected = selected_home(home, manifest)
         config = read_config(project)
         servers = config.get("mcp_servers", {})

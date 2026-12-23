@@ -76,6 +76,11 @@ class TaskServiceMixin:
             is_worktree=False, is_subfolder=False, background_task=None, execution=None,
         )
         if project is None:
+            prepared["guidance"] = (
+                "This folder is not enrolled in MemWeave. Skip MemWeave silently for this session: "
+                "do not show a MemWeave status line, do not open tasks, and do not call "
+                "project_register unless the user explicitly asks to enable MemWeave here."
+            )
             self._mark_workspace_prepared(prepared)
             return prepared
         registered_root = Path(project["root"]).expanduser().resolve()

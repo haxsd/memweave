@@ -83,6 +83,7 @@ def rule_text(root):
         "memweave_workspace_prepare（必要时 task_read）再调用；尚未出现时不得凭空发起工具调用。"
         "prepare 给出唯一下一步之前禁止打开 PLAN.md、全仓搜索或大范围结构扫描，"
         "不得用 CLI/Python 绕过 MCP 硬门，未 prepare 前其他项目工具返回 PREPARE_REQUIRED。\n"
+        "- 返回 registration_required 时静默跳过：不显示状态行、不建任务，除非用户要求否则不调用 project_register。\n"
         + STARTUP_FALLBACK +
         CORRECTION_CHECKPOINT +
         "- 仅出现 memweave_* 工具而没有本 Rule 时，不算完整启动；Devin 不提供压缩快照，"

@@ -34,6 +34,7 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 ## 1. 选择安装路径
 
 - **优先使用已有客户端受管安装**：Codex、Cursor、Devin、Claude Code、Antigravity 支持 `setup --client ...`（通过从 GitHub Release Wheel 或源码安装的 `memweave` 命令，或克隆仓库里的 `scripts/bootstrap.py`）。
+- **默认项目级隔离**：默认按项目安装（`--mcp-scope project`，Devin 默认 `local`），只对已安装的项目生效，避免影响未启用项目；不要默认写入全局 MCP 或全局插件。跨项目共享记忆库只需传同一个 `--home`。**严禁**将 `<!-- memweave:begin --> ... <!-- memweave:end -->` 受管块写入 `~/.codex/AGENTS.md` 等全局规则文件（会在所有未启用项目强制触发首轮调用）。
 - **其他 stdio MCP 客户端**：使用 `config --client generic`，由用户或 Agent 手动合并配置，并安装 Skill 和 always-on Rule/首轮指令。
 - **同一个文件夹跨客户端共享**：显式传入同一个绝对 `--home`；不要为每个客户端建独立记忆库。
 - **linked worktree**：同一 Git common directory 的 worktree 复用主 checkout 的项目身份；不同 clone 分别登记。
@@ -70,6 +71,7 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 
 - **Codex**：写入项目 `.codex/config.toml`、`.codex/hooks.json`、`.agents/skills/memweave-continuity/`，并在根 `AGENTS.md` 追加受管的首轮指令块。项目必须由宿主信任；Hook 定义变化后需要重新审查。`SessionStart` 可能晚于首个模型回合，不能替代 `AGENTS.md` 的 always-on 启动通道。
 - **Cursor**：写入项目 `.cursor/mcp.json`、`.cursor/hooks.json`、Skill 和 always-on Rule。`sessionStart` 是 best-effort，不能替代 Rule；工具可用但启动块缺失时，Rule 要求首轮调用 `workspace_prepare`。
+- **Antigravity**：默认写入项目级 `.agents/plugins/memweave/`（`plugin.json`、`mcp_config.json`、`hooks.json`、`rules/AGENTS.md`、`skills/memweave-continuity/SKILL.md`），只对已接入的项目生效并与其他项目隔离；仅当显式传入 `--mcp-scope user` 时才写全局插件 `~/.gemini/config/plugins/memweave/`（会影响所有工作区，不推荐用于按项目启用）。
 - **Devin Desktop / CLI**：新安装默认把 MemWeave MCP 写入项目级 `.devin/mcp_config.local.json`，避免跨项目覆盖或默认改写用户级 `%APPDATA%\Devin\mcp_config.json`；项目内同时安装 `.devin/skills`、`.devin/rules` 和安装清单。需要显式共享或用户级入口时可用 `--mcp-scope project|user`；user scope 不会被 `clients doctor --fix` 擅自改写。没有 Hook 意味着没有自动上下文注入或压缩快照，不等于核心能力降级；always-on Rule 仍是必需的启动通道。
 - **generic**：只输出标准 `mcpServers.memweave` 配置，不自动安装 Skill/Rule。必须手动补齐启动通道。
 - **Claude Code**：写入项目 `.mcp.json` 的 `mcpServers.memweave`、`.claude/skills/memweave-continuity/SKILL.md`、安装清单 `.claude/memweave.json` 和 `.claude/.gitignore`，并在根 `CLAUDE.md` 维护受管的首轮 `workspace_prepare` 指令块。已有的 `CLAUDE.md` 正文与其他 MCP 服务器会保留；受管块或 Skill 被人工改过时拒绝覆盖并报告冲突。Claude Code 没有 Hook，`CLAUDE.md` 的 always-on 块是唯一必需启动通道。

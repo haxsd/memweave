@@ -86,6 +86,8 @@ def rule_text() -> bytes:
         "- 每个新项目会话的第一个动作必须调用 MCP 工具 memweave_workspace_prepare："
         "传绝对项目根目录和 query（用户请求）。只有续接进行中的任务才用 intent=resume，"
         "其余用 inspect 或 new。\n"
+        "- 若 workspace_prepare 返回 registration_required，说明该项目未启用 MemWeave：本会话直接静默跳过，"
+        "不显示状态行、不建任务，除非用户明确要求否则不调用 memweave_project_register。\n"
         "- 核心 6 个工具已 eager 直出（workspace_prepare、task_open、task_read、task_checkpoint、"
         "task_close、memory_search），直接按完整名称调用；其余 memweave_* 工具按需通过 call_mcp_tool 调用。\n"
         "- 宿主可能给工具名加前缀；按完整名称是否包含 memweave_ 识别，调用时使用列表中的完整名称，"

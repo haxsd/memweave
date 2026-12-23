@@ -111,7 +111,18 @@ def _registered_roots(home):
 
 def _codex_global_info(global_base):
     path = global_base / ".codex" / "config.toml"
-    info = {"path": path, "server": None, "present": False, "roots": [], "error": None}
+    info = {
+        "path": path, "server": None, "present": False, "roots": [], "error": None,
+        "global_agents_block": None,
+    }
+    global_agents = global_base / ".codex" / "AGENTS.md"
+    try:
+        if global_agents.is_file():
+            agents_text = global_agents.read_text(encoding="utf-8-sig")
+            if "<!-- memweave:begin -->" in agents_text or "<!-- memweave:end -->" in agents_text:
+                info["global_agents_block"] = str(global_agents)
+    except (OSError, UnicodeError):
+        pass
     if not path.is_file():
         return info
     try:
@@ -142,7 +153,8 @@ def _cursor_global_info(global_base):
     if not path.is_file():
         return info
     try:
-        document = json.loads(path.read_text(encoding="utf-8-sig"))
+        raw = path.read_text(encoding="utf-8-sig")
+        document = {} if not raw.strip() else json.loads(raw)
         if not isinstance(document, dict):
             raise ValueError("mcp_config.json must contain an object")
         servers = document.get("mcpServers", {}) if isinstance(document, dict) else {}
@@ -163,7 +175,8 @@ def _claude_code_global_info(global_base):
     if not path.is_file():
         return info
     try:
-        document = json.loads(path.read_text(encoding="utf-8-sig"))
+        raw = path.read_text(encoding="utf-8-sig")
+        document = {} if not raw.strip() else json.loads(raw)
         servers = document.get("mcpServers", {}) if isinstance(document, dict) else {}
         if not isinstance(servers, Mapping):
             raise ValueError("mcpServers must be an object")
@@ -187,7 +200,8 @@ def _antigravity_global_info(global_base):
             continue
         info = {"path": path, "server": None, "present": False, "roots": [], "error": None}
         try:
-            document = json.loads(path.read_text(encoding="utf-8-sig"))
+            raw = path.read_text(encoding="utf-8-sig")
+            document = {} if not raw.strip() else json.loads(raw)
             if not isinstance(document, dict):
                 raise ValueError("mcp_config.json must contain an object")
             servers = document.get("mcpServers", {})
@@ -219,7 +233,21 @@ def _global_target(client, info, expected_home, required=False):
             }],
             required_actions=["保留自定义内容并修复全局配置；本命令不会擅自改写全局设置。"],
         )
+    global_agents_block = info.get("global_agents_block")
     if not info["present"]:
+        if global_agents_block:
+            return dict(
+                client=client, scope="global", root=None, config_path=str(global_agents_block),
+                state="needs_attention", home=None, toolset=None, fixable=False,
+                issues=[{
+                    "code": "global_startup_rule",
+                    "message": "全局 AGENTS.md 包含 MemWeave 启动块，会在所有未启用项目触发首轮调用。",
+                    "fixable": False,
+                }],
+                required_actions=[
+                    "移除全局 ~/.codex/AGENTS.md 中的 <!-- memweave:begin --> ... <!-- memweave:end --> 块，只保留项目级 AGENTS.md。"
+                ],
+            )
         if not required:
             return None
         return dict(
@@ -246,11 +274,23 @@ def _global_target(client, info, expected_home, required=False):
             issues, "stale_home",
             f"全局入口使用 {home}，活动记忆库是 {expected_home}。", False,
         )
+    if global_agents_block:
+        _add_issue(
+            issues, "global_startup_rule",
+            "全局 AGENTS.md 包含 MemWeave 启动块，会在所有未启用项目触发首轮调用。", False,
+        )
+    actions = []
+    if any(issue["code"] != "global_startup_rule" for issue in issues):
+        actions.append("人工合并或移除本机全局重复入口，然后重启客户端。")
+    if global_agents_block:
+        actions.append(
+            "移除全局 ~/.codex/AGENTS.md 中的 <!-- memweave:begin --> ... <!-- memweave:end --> 块，只保留项目级 AGENTS.md。"
+        )
     return dict(
         client=client, scope="global", root=None, config_path=str(info["path"]),
         state="ready" if not issues else "needs_attention", home=str(home) if home else None,
         toolset=_server_toolset(server), fixable=False, issues=issues,
-        required_actions=[] if not issues else ["人工合并或移除本机全局重复入口，然后重启客户端。"],
+        required_actions=actions,
     )
 
 

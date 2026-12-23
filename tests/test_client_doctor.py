@@ -505,3 +505,36 @@ class ClientDoctorTests(unittest.TestCase):
         target = next(item for item in result["targets"] if item["scope"] == "global")
         self.assertEqual(target["state"], "needs_attention")
         self.assertEqual(target["issues"][0]["code"], "config_invalid")
+
+    def test_empty_global_mcp_config_file_is_not_reported_as_invalid(self):
+        Service(self.home).initialize()
+        config_dir = self.global_base / ".gemini/config"
+        config_dir.mkdir(parents=True)
+        (config_dir / "mcp_config.json").write_text("", encoding="utf-8")
+        result = doctor_clients(
+            self.home, clients=("antigravity",), global_base=self.global_base,
+        )
+        self.assertEqual(result["state"], "ready")
+        self.assertEqual(result["targets"], [])
+
+    def test_global_codex_agents_block_is_reported_as_global_startup_rule(self):
+        Service(self.home).initialize()
+        setup_codex(self.root, self.home, global_base=self.global_base, mcp_scope="project")
+        codex_global = self.global_base / ".codex"
+        codex_global.mkdir(parents=True, exist_ok=True)
+        agents_path = codex_global / "AGENTS.md"
+        agents_path.write_text(
+            "# Global Rules\n\n<!-- memweave:begin -->\nold\n<!-- memweave:end -->\n",
+            encoding="utf-8",
+        )
+        result = doctor_clients(
+            self.home, clients=("codex",), global_base=self.global_base,
+        )
+        self.assertEqual(result["state"], "needs_attention")
+        global_target = next(item for item in result["targets"] if item["scope"] == "global")
+        self.assertEqual(global_target["state"], "needs_attention")
+        self.assertEqual(global_target["config_path"], str(agents_path))
+        self.assertIn(
+            "global_startup_rule",
+            {issue["code"] for issue in global_target["issues"]},
+        )

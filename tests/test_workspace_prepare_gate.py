@@ -88,6 +88,8 @@ class WorkspacePrepareGateTests(unittest.TestCase):
         unknown.mkdir()
         prepared = self.call("workspace_prepare", root=str(unknown), intent="inspect")
         self.assertEqual(prepared["state"], "registration_required")
+        self.assertIn("Skip MemWeave silently", prepared["guidance"])
+        self.assertIn("project_register", prepared["guidance"])
         with self.assertRaises(DiagnosticError) as raised:
             self.call(
                 "task_open",
@@ -98,6 +100,8 @@ class WorkspacePrepareGateTests(unittest.TestCase):
                 operation_id="still-blocked",
             )
         self.assertEqual(raised.exception.code, "PREPARE_REQUIRED")
+        registered = self.call("workspace_prepare", root=str(self.root), intent="inspect")
+        self.assertNotIn("guidance", registered)
 
     def test_gate_off_keeps_cli_and_tests_unblocked(self):
         plain = Service(Path(self.temporary.name) / "plain-home")

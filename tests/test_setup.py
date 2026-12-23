@@ -73,6 +73,12 @@ class SetupTests(unittest.TestCase):
         self.assertIn("不声称与有 Hook 的宿主完全等价", rule_text)
         self.assertIn("默认删除，不默认保留", rule_text)
         self.assertIn("版本快照", rule_text)
+        self.assertIn("registration_required", rule_text)
+        self.assertIn("静默跳过", rule_text)
+        from memweave.devin_installation import rule_text as devin_rule_text
+        devin_text = devin_rule_text(self.root).decode("utf-8")
+        self.assertIn("registration_required", devin_text)
+        self.assertIn("静默跳过", devin_text)
         mcp = json.loads((self.cursor / "mcp.json").read_text(encoding="utf-8"))
         self.assertNotIn("--toolset", mcp["mcpServers"]["memweave"]["args"])
         manifest = json.loads((self.cursor / "memweave.json").read_text(encoding="utf-8"))
@@ -130,6 +136,36 @@ class SetupTests(unittest.TestCase):
         )["data"]
         self.assertEqual(checked["state"], "ready")
         self.assertEqual(checked["mcp_scope"], "user")
+
+    def test_cursor_can_switch_from_user_back_to_project_scope(self):
+        global_base = Path(self.temporary.name).resolve() / "global"
+        cursor_global = global_base / ".cursor"
+        cursor_global.mkdir(parents=True)
+        from memweave.integrations import server_command
+        (cursor_global / "mcp.json").write_text(
+            json.dumps({"mcpServers": {"memweave": server_command(self.home)}}),
+            encoding="utf-8",
+        )
+        installed = self.command(
+            "setup", "--mcp-scope", "user", "--global-base", str(global_base),
+        )["data"]
+        self.assertEqual(installed["mcp_scope"], "user")
+
+        switched = self.command(
+            "setup", "--mcp-scope", "project", "--global-base", str(global_base),
+        )["data"]
+        self.assertEqual(switched["state"], "installed")
+        self.assertEqual(switched["mcp_scope"], "project")
+        mcp = json.loads((self.cursor / "mcp.json").read_text(encoding="utf-8"))
+        self.assertIn("memweave", mcp["mcpServers"])
+        self.assertTrue((self.cursor / "skills/memweave-continuity/SKILL.md").is_file())
+        manifest = json.loads((self.cursor / "memweave.json").read_text(encoding="utf-8"))
+        self.assertNotEqual(manifest.get("mcp_scope"), "user")
+        checked = self.command(
+            "check", "--mcp-scope", "project", "--global-base", str(global_base),
+        )["data"]
+        self.assertEqual(checked["state"], "ready")
+        self.assertEqual(checked["mcp_scope"], "project")
 
     def test_setup_merges_cursor_local_ignore_without_overwriting_existing_rules(self):
         self.cursor.mkdir()

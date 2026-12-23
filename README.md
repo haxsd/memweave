@@ -65,10 +65,10 @@ pipx install git+https://github.com/haxsd/memweave.git@v0.4.0
 
 `scripts/bootstrap.py` 复用或创建仓库内 `.venv`，安装当前源码，执行 `setup` 和 `check --probe`；先加 `--dry-run --json` 可以只看计划。Devin 默认写项目级 `.devin/mcp_config.local.json`，不会默认改用户全局配置。
 
-Antigravity 接入的是一个原生插件目录：默认写项目级 `.agents/plugins/memweave/`（`plugin.json`、`mcp_config.json`、`hooks.json`、`rules/AGENTS.md`、`skills/memweave-continuity/SKILL.md`）。加 `--mcp-scope user` 则改为安装全局插件 `~/.gemini/config/plugins/memweave/`，一次生效于所有工作区：
+Antigravity 接入的是一个原生插件目录：默认按项目隔离安装到 `.agents/plugins/memweave/`（`plugin.json`、`mcp_config.json`、`hooks.json`、`rules/AGENTS.md`、`skills/memweave-continuity/SKILL.md`），只对已接入的项目生效并与其他项目隔离。仅在希望所有工作区共用全局插件时才显式传 `--mcp-scope user`（会安装到 `~/.gemini/config/plugins/memweave/`，把全局 MCP、Hook 与 always-on 规则应用到所有工作区；未注册项目调用 `workspace_prepare` 时会收到 `registration_required` 并静默跳过）。同理，Codex/Cursor 共享全局 MCP 时应把 `AGENTS.md`/Rule 启动块留在项目级，严禁写入全局 `~/.codex/AGENTS.md` 等全局规则文件：
 
 ```powershell
-memweave setup --client antigravity --mcp-scope user --root 'D:\my-project'
+memweave setup --client antigravity --root 'D:\my-project'
 memweave check --client antigravity --root 'D:\my-project' --probe
 ```
 
