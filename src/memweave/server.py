@@ -1033,10 +1033,11 @@ def create_server(
     def memweave_memory_update(memory_id: str, expected_revision: int, expected_etag: str,
                               title: str, body: str, operation_id: str,
                               status: str | None = None,
-                              evidence: list[str] | None = None) -> dict[str, Any]:
+                              evidence: list[str] | None = None,
+                              sources: list[str] | None = None) -> dict[str, Any]:
         """Correct a memory, or set candidate/retired; activation requires memory_activate.
 
-        Evidence items use kind|reference[|hash|observed_at|summary]; omit to preserve, [] to clear.
+        Evidence uses kind|reference[|hash|observed_at|summary]; sources matches memory_write; omit to preserve.
         """
         return call("memory_update", {
             "memory_id": memory_id,
@@ -1047,6 +1048,7 @@ def create_server(
             "operation_id": operation_id,
             "status": status,
             "evidence": _parse_evidence(evidence),
+            "sources": None if sources is None else _parse_sources(sources),
         })
 
     @server.tool(structured_output=True, annotations=ToolAnnotations(

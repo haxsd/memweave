@@ -848,6 +848,133 @@ class ServiceTests(unittest.TestCase):
         }
         self.assertIn("source_hash_changed", after[memory["id"]])
 
+    def test_knowledge_loop_separates_blocking_and_advisory_source_risks(self):
+        source_file = self.root / "guide.md"
+        source_file.write_text("第一版约束\n", encoding="utf-8")
+        evidence = [{"kind": "file", "reference": "guide.md", "summary": "checked"}]
+        memory = self.call(
+            "memory_write", project_id=self.project, title="可刷新来源知识",
+            body="来源内容变化后进入低噪提示，不阻塞整体健康状态。",
+            sources=[
+                {"type": "file", "reference": "guide.md"},
+                {"type": "user", "reference": "输入"},
+            ],
+            evidence=evidence,
+            status="active", operation_id="advisory-memory",
+        )
+        single = self.call(
+            "memory_write", project_id=self.project, title="单来源提示知识",
+            body="只有单来源时归入 advisory。",
+            sources=[{"type": "user", "reference": "输入"}],
+            evidence=evidence,
+            status="active", operation_id="single-source-memory",
+        )
+        initial = self.call("status", project_id=self.project)["knowledge_loop"]
+        self.assertEqual(initial["state"], "healthy")
+        self.assertEqual(initial["counts"]["active_source_risk_blocking"], 0)
+        self.assertEqual(initial["counts"]["active_source_risk_advisory"], 1)
+        self.assertEqual(initial["counts"]["source_risk_scanned"], 2)
+        self.assertEqual(initial["counts"]["source_risk_total"], 2)
+        self.assertFalse(initial["counts"]["source_risk_truncated"])
+        self.assertEqual(
+            [item["id"] for item in initial["advisory"]["single_source"]], [single["id"]]
+        )
+
+        source_file.write_text("第二版约束已修改\n", encoding="utf-8")
+        advisory_loop = self.call("status", project_id=self.project)["knowledge_loop"]
+        self.assertEqual(advisory_loop["state"], "healthy")
+        self.assertEqual(advisory_loop["counts"]["active_source_risk_blocking"], 0)
+        self.assertEqual(advisory_loop["counts"]["active_source_risk_advisory"], 2)
+        self.assertEqual(
+            [item["id"] for item in advisory_loop["advisory"]["source_hash_changed"]],
+            [memory["id"]],
+        )
+        debt_map = {item["id"]: item["risks"] for item in advisory_loop["debt"]["source_risk"]}
+        self.assertIn("source_hash_changed", debt_map[memory["id"]])
+
+        legacy = self.call(
+            "memory_write", project_id=self.project, title="缺失文件阻塞知识",
+            body="缺失文件属于阻塞风险。",
+            sources=[
+                {"type": "file", "reference": "missing.md"},
+                {"type": "user", "reference": "输入"},
+            ],
+            evidence=evidence,
+            status="active", operation_id="blocking-memory",
+        )
+        blocked = self.call("status", project_id=self.project)["knowledge_loop"]
+        self.assertEqual(blocked["state"], "debt")
+        self.assertEqual(blocked["counts"]["active_source_risk_blocking"], 1)
+        self.assertEqual(blocked["issues"]["active_source_risk_blocking"], 1)
+        debt_map = {item["id"]: item["risks"] for item in blocked["debt"]["source_risk"]}
+        self.assertIn("missing_file_source", debt_map[legacy["id"]])
+
+    def test_memory_update_and_refresh_sources_rehash_in_place(self):
+        from memweave.storage import digest
+
+        source_file = self.root / "guide.md"
+        source_file.write_text("第一版约束\n", encoding="utf-8")
+        evidence = [{"kind": "file", "reference": "guide.md", "summary": "checked"}]
+        memory = self.call(
+            "memory_write", project_id=self.project, title="刷新哈希测试",
+            body="不应改变 memory_id 或产生新记录。",
+            sources=[
+                {"type": "file", "reference": "guide.md"},
+                {"type": "user", "reference": "输入"},
+            ],
+            evidence=evidence,
+            status="active", operation_id="refresh-memory",
+        )
+        source_file.write_text("第二版约束\n", encoding="utf-8")
+
+        preview = self.service.refresh_knowledge_sources(project_id=self.project, apply=False)
+        self.assertTrue(preview["dry_run"])
+        self.assertEqual(preview["eligible_count"], 1)
+        self.assertEqual(preview["items"][0]["id"], memory["id"])
+        self.assertEqual(preview["items"][0]["changed_files"], ["guide.md"])
+        unchanged = self.call("memory_read", memory_id=memory["id"])
+        self.assertEqual(unchanged["revision"], memory["revision"])
+
+        applied = self.service.refresh_knowledge_sources(project_id=self.project, apply=True)
+        self.assertFalse(applied["dry_run"])
+        self.assertEqual(applied["refreshed_count"], 1)
+        self.assertEqual(applied["skipped_count"], 0)
+        stored = self.call("memory_read", memory_id=memory["id"])
+        self.assertEqual(stored["id"], memory["id"])
+        self.assertEqual(stored["revision"], memory["revision"] + 1)
+        file_source = next(item for item in stored["sources"] if item["type"] == "file")
+        self.assertEqual(file_source["hash"], digest(source_file.read_bytes()))
+        loop = self.call("status", project_id=self.project)["knowledge_loop"]
+        self.assertEqual(loop["advisory"]["source_hash_changed"], [])
+
+        direct_file = self.root / "direct.md"
+        direct_file.write_text("v1\n", encoding="utf-8")
+        direct = self.call(
+            "memory_write", project_id=self.project, title="memory_update 直接刷新",
+            body="通过 memory_update 更新 sources。",
+            sources=[
+                {"type": "file", "reference": "direct.md"},
+                {"type": "user", "reference": "输入"},
+            ],
+            evidence=evidence,
+            status="active", operation_id="direct-memory",
+        )
+        direct_file.write_text("v2\n", encoding="utf-8")
+        updated = self.call(
+            "memory_update", memory_id=direct["id"],
+            expected_revision=direct["revision"], expected_etag=direct["etag"],
+            title="memory_update 直接刷新", body="通过 memory_update 更新 sources。",
+            sources=[
+                {"type": "file", "reference": "direct.md"},
+                {"type": "user", "reference": "输入"},
+            ],
+            operation_id="direct-refresh",
+        )
+        self.assertEqual(updated["id"], direct["id"])
+        refreshed = self.call("memory_read", memory_id=direct["id"])
+        refreshed_file = next(item for item in refreshed["sources"] if item["type"] == "file")
+        self.assertEqual(refreshed_file["hash"], digest(direct_file.read_bytes()))
+
     def test_memory_write_defaults_to_candidate_and_stays_out_of_recall(self):
         written = self.call(
             "memory_write", project_id=self.project, title="Default candidate note",

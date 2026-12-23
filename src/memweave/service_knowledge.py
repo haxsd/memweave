@@ -7,9 +7,12 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 from memweave.diagnostics import DiagnosticError
 from memweave.search_index import generate_permalink
 from memweave.service_helpers import (
+    BLOCKING_SOURCE_RISKS,
     CONSOLIDATION_LIMITS,
     KNOWLEDGE_INDEX_LIMITS,
     KNOWLEDGE_LOOP_LIMITS,
@@ -20,6 +23,7 @@ from memweave.service_helpers import (
     _bounded_text,
     _compact_evidence,
     _file_source_digest,
+    _file_source_hash_changed,
     _knowledge_index_section,
     _knowledge_needs_rewrite,
     _knowledge_promotion_shape,
@@ -167,14 +171,24 @@ class KnowledgeServiceMixin:
         migration_unverified = [
             item for item in migration_activated if not record_evidence(item)
         ]
+        active_scan_limit = KNOWLEDGE_LOOP_LIMITS["active_scan"]
+        scanned_active = active[:active_scan_limit]
         source_risks = []
-        for memory in active[:KNOWLEDGE_LOOP_LIMITS["active_scan"]]:
+        for memory in scanned_active:
             root = (projects.get(memory.get("project_id")) or {}).get("root")
             risks = _knowledge_source_risks(memory, root, task_ids)
             if risks:
                 item = detail(memory)
                 item["risks"] = risks
                 source_risks.append(item)
+        blocking_source_risks = [
+            item for item in source_risks
+            if any(risk in BLOCKING_SOURCE_RISKS for risk in item["risks"])
+        ]
+        advisory_source_risks = [
+            item for item in source_risks
+            if not any(risk in BLOCKING_SOURCE_RISKS for risk in item["risks"])
+        ]
         tracking_since = injections.get("tracking_since")
         tracking_active = bool(tracking_since)
         zero_recall = []
@@ -213,15 +227,31 @@ class KnowledgeServiceMixin:
             "active_zero_recall": len(zero_recall),
             "active_recall_unobserved": 0 if tracking_active else len(active),
             "active_source_risk": len(source_risks),
+            "active_source_risk_blocking": len(blocking_source_risks),
+            "active_source_risk_advisory": len(advisory_source_risks),
+            "source_risk_scanned": len(scanned_active),
+            "source_risk_total": len(active),
+            "source_risk_truncated": len(active) > active_scan_limit,
         }
         issues = {}
         for key in (
             "pending_review_tasks", "pending_review_phases", "orphan_candidates",
-            "active_migration_unverified", "active_source_risk",
+            "active_migration_unverified", "active_source_risk_blocking",
         ):
             if counts[key]:
                 issues[key] = counts[key]
         limit = KNOWLEDGE_LOOP_LIMITS["detail_items"]
+        advisory = {
+            "source_hash_changed": [
+                item for item in advisory_source_risks
+                if "source_hash_changed" in item["risks"]
+            ][:limit],
+            "single_source": [
+                item for item in advisory_source_risks
+                if "single_source" in item["risks"]
+            ][:limit],
+            "zero_recall": zero_recall[:limit],
+        }
         return {
             "state": "healthy" if not issues else "debt",
             "project_id": project["id"] if project is not None else None,
@@ -246,6 +276,7 @@ class KnowledgeServiceMixin:
                 "zero_recall": zero_recall[:limit],
                 "source_risk": source_risks[:limit],
             },
+            "advisory": advisory,
             "injection_tracking": {
                 "tracking_since": tracking_since,
                 "last_injection_at": injections.get("last_injection_at"),
@@ -294,6 +325,32 @@ class KnowledgeServiceMixin:
         if scope != "user":
             self._project(project_id)
 
+    def _validate_and_hash_sources(self, sources, scope, project_id):
+        if not isinstance(sources, list) or not 1 <= len(sources) <= 20:
+            raise DiagnosticError("RECORD_INVALID", "Memory requires 1–20 explicit sources.")
+        for source in sources:
+            if not isinstance(source, dict) or source.get("type") not in ("user", "file", "task", "host"):
+                raise DiagnosticError("RECORD_INVALID", "Sources need type and reference.")
+            text(source.get("reference"), "source.reference", 2000)
+        if len(str(sources)) > 20000:
+            raise DiagnosticError("RECORD_INVALID", "Sources exceed the limit.")
+        if scope == "user":
+            if not any(source["type"] == "user" for source in sources):
+                raise DiagnosticError(
+                    "SCOPE_DENIED",
+                    "User-scope knowledge requires an explicit user source; use project scope for project facts.",
+                )
+            return sources
+        project_root = self._project(project_id).get("root")
+        hashed = []
+        for source in sources:
+            if source.get("type") == "file":
+                value = _file_source_digest(project_root, source.get("reference"))
+                if value is not None:
+                    source = {**source, "hash": value}
+            hashed.append(source)
+        return hashed
+
     def memory_write(self, title, body, sources, operation_id, scope="project", project_id=None,
                      kind="fact", status="candidate", evidence=None,
                      trigger=None, invariant=None, counterexample=None):
@@ -304,14 +361,7 @@ class KnowledgeServiceMixin:
         if status not in ("active", "candidate"):
             raise DiagnosticError("RECORD_INVALID", "Knowledge status must be active or candidate.")
         normalized_evidence = normalize_evidence(evidence if evidence is not None else [])
-        if not isinstance(sources, list) or not 1 <= len(sources) <= 20:
-            raise DiagnosticError("RECORD_INVALID", "Memory requires 1–20 explicit sources.")
-        for source in sources:
-            if not isinstance(source, dict) or source.get("type") not in ("user", "file", "task", "host"):
-                raise DiagnosticError("RECORD_INVALID", "Sources need type and reference.")
-            text(source.get("reference"), "source.reference", 2000)
-        if len(str(sources)) > 20000:
-            raise DiagnosticError("RECORD_INVALID", "Sources exceed the limit.")
+        sources = self._validate_and_hash_sources(sources, scope, project_id)
         structured = {}
         for name, value, limit in (
             ("trigger", trigger, 500),
@@ -320,22 +370,6 @@ class KnowledgeServiceMixin:
         ):
             if value is not None:
                 structured[name] = text(value, name, limit)
-        if scope == "user":
-            if not any(source["type"] == "user" for source in sources):
-                raise DiagnosticError(
-                    "SCOPE_DENIED",
-                    "User-scope knowledge requires an explicit user source; use project scope for project facts.",
-                )
-        else:
-            project_root = self._project(project_id).get("root")
-            hashed = []
-            for source in sources:
-                if source.get("type") == "file":
-                    value = _file_source_digest(project_root, source.get("reference"))
-                    if value is not None:
-                        source = {**source, "hash": value}
-                hashed.append(source)
-            sources = hashed
         project_id = None if scope == "user" else project_id
         request = dict(action="memory_write", title=title, body=body, sources=sources, scope=scope,
                        project_id=project_id, kind=kind, status=status,
@@ -530,7 +564,7 @@ class KnowledgeServiceMixin:
         }
 
     def memory_update(self, memory_id, expected_revision, expected_etag, title, body, operation_id,
-                      status=None, evidence=None):
+                      status=None, evidence=None, sources=None):
         changes = dict(title=text(title, "title", 200), body=text(body, "body", 60000),
                        correction_source="explicit_host_or_user_revision")
         if status is not None:
@@ -542,7 +576,102 @@ class KnowledgeServiceMixin:
             changes["status"] = status
         if evidence is not None:
             changes["evidence"] = normalize_evidence(evidence)
+        if sources is not None:
+            existing = self._record(memory_id, "memory")
+            changes["sources"] = self._validate_and_hash_sources(
+                sources, existing.get("scope", "project"), existing.get("project_id"),
+            )
         return self._update("memory_update", memory_id, "memory", expected_revision, expected_etag, operation_id, changes)
+
+    def refresh_knowledge_sources(self, project_id=None, *, apply=False):
+        """Re-hash file sources for active knowledge whose files changed."""
+        if project_id is not None:
+            self._project(project_id)
+        memories = self.vault.list_record_metadata("memory", project_id=project_id)
+        projects = {item["id"]: item for item in self.vault.list_record_metadata("project")}
+        task_ids = {item["id"] for item in self.vault.list_record_metadata("task")}
+        if project_id is not None:
+            memories = [item for item in memories if item.get("project_id") == project_id]
+        eligible = []
+        for memory in memories:
+            if memory.get("status") != "active":
+                continue
+            root = (projects.get(memory.get("project_id")) or {}).get("root")
+            if not root:
+                continue
+            risks = _knowledge_source_risks(memory, root, task_ids)
+            if "source_hash_changed" not in risks or "missing_file_source" in risks:
+                continue
+            changed_files = [
+                source.get("reference")
+                for source in (memory.get("sources") or [])
+                if isinstance(source, dict)
+                and source.get("type") == "file"
+                and _file_source_hash_changed(root, source)
+            ]
+            eligible.append({
+                "id": memory["id"],
+                "title": memory.get("title", ""),
+                "project_id": memory.get("project_id"),
+                "changed_files": changed_files,
+            })
+        if not apply:
+            return {
+                "dry_run": True,
+                "project_id": project_id,
+                "eligible_count": len(eligible),
+                "refreshed_count": 0,
+                "skipped_count": 0,
+                "items": eligible,
+                "refreshed": [],
+                "skipped": [],
+            }
+        refreshed = []
+        skipped = []
+        for item in eligible:
+            memory_id = item["id"]
+            try:
+                full = self.vault.read(memory_id)
+                sources = full.get("sources") or []
+                updated = self.memory_update(
+                    memory_id,
+                    full["revision"],
+                    full["etag"],
+                    full["title"],
+                    full["body"],
+                    operation_id=f"refresh-sources-{memory_id}-{uuid4().hex[:8]}",
+                    sources=sources,
+                )
+                refreshed.append({
+                    **item,
+                    "revision": updated["revision"],
+                    "etag": updated["etag"],
+                })
+            except DiagnosticError as error:
+                skipped.append({**item, "reason": str(error)})
+        return {
+            "dry_run": False,
+            "project_id": project_id,
+            "eligible_count": len(eligible),
+            "refreshed_count": len(refreshed),
+            "skipped_count": len(skipped),
+            "items": eligible,
+            "refreshed": refreshed,
+            "skipped": skipped,
+        }
+
+    def pending_reviews(self, project_id=None):
+        """List completed tasks and phases waiting for knowledge review."""
+        loop = self.knowledge_loop_health(project_id)
+        return {
+            "project_id": loop["project_id"],
+            "tasks": loop["debt"]["pending_review_tasks"],
+            "phases": loop["debt"]["pending_review_phases"],
+            "counts": {
+                "pending_review_tasks": loop["counts"]["pending_review_tasks"],
+                "pending_review_phases": loop["counts"]["pending_review_phases"],
+            },
+        }
 
     def memory_activate(self, memory_id, expected_revision, expected_etag, operation_id):
         return self._update("memory_activate", memory_id, "memory", expected_revision, expected_etag,

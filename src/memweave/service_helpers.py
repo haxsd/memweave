@@ -204,6 +204,18 @@ KNOWLEDGE_LOOP_LIMITS = {
     "recent_injections": 10,
 }
 
+BLOCKING_SOURCE_RISKS = frozenset({
+    "invalid_source",
+    "missing_task_source",
+    "missing_file_source",
+    "no_evidence",
+    "migration_unverified",
+})
+ADVISORY_SOURCE_RISKS = frozenset({
+    "source_hash_changed",
+    "single_source",
+})
+
 # One-line knowledge navigation map derived on demand from Markdown; never authoritative.
 KNOWLEDGE_INDEX_LIMITS = {
     "active_rows": 120,
