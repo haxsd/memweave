@@ -1,12 +1,10 @@
 import argparse
-import asyncio
 import json
 import sys
 from pathlib import Path
 
 from memweave import __version__
 from memweave.diagnostics import Diagnostics, DiagnosticError, result
-from memweave.integrations import client_configuration
 
 
 COMMAND_HELP = {
@@ -250,6 +248,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_hook(arguments, diagnostics)
     try:
         if arguments.command == "config":
+            from memweave.integrations import client_configuration
+
             print(client_configuration(arguments.client, arguments.kind, arguments.home, arguments.toolset, root=arguments.root))
             return 0
         if arguments.command == "clients":
@@ -325,8 +325,7 @@ def main(argv: list[str] | None = None) -> int:
         elif arguments.command == "doctor":
             output = diagnostics.status()
         elif arguments.command == "serve":
-            if not diagnostics.status()["data"]["initialized"]:
-                raise DiagnosticError("NOT_INITIALIZED", "Run memweave init before starting the server.")
+            diagnostics.ensure_initialized()
             from memweave.server import create_server
             create_server(
                 diagnostics, arguments.toolset, diagnostic=arguments.diagnostic,
@@ -357,6 +356,8 @@ def main(argv: list[str] | None = None) -> int:
                 with service:
                     output = service.dispatch(arguments.command)
         elif arguments.command == "demo":
+            import asyncio
+
             from memweave.demo import run_demo
             output = asyncio.run(run_demo(arguments.home, arguments.root))
         elif arguments.command == "export":
@@ -371,6 +372,8 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=arguments.dry_run, rebuild_index=not arguments.no_rebuild,
             ))
         else:
+            import asyncio
+
             from memweave.probe import run_probe
 
             output = asyncio.run(run_probe(arguments.home))

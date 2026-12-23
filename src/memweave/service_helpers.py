@@ -13,7 +13,12 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from memweave.diagnostics import DiagnosticError, validate_text
+from memweave.diagnostics import (
+    CONTEXT_BUDGET_DEFAULT as CONTEXT_BUDGET_DEFAULT,
+    CONTEXT_BUDGET_MAX as CONTEXT_BUDGET_MAX,
+    DiagnosticError,
+    validate_text,
+)
 from memweave.search_index import script_run_grams, script_runs
 from memweave.storage import record_evidence
 
@@ -32,8 +37,6 @@ WORK_UNIT_TRANSITIONS = {
     "completed": set(),
     "cancelled": set(),
 }
-CONTEXT_BUDGET_DEFAULT = 32000
-CONTEXT_BUDGET_MAX = 64000
 
 # Bounded consolidation package returned by memory_review (read-only, no model call).
 CONSOLIDATION_LIMITS = {

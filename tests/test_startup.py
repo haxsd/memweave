@@ -37,6 +37,7 @@ class ServerStartupTests(unittest.TestCase):
             "Task progress, version snapshots and one-off implementation details stay in task history",
             server.instructions,
         )
+        self.assertIn("On registration_required, skip MemWeave silently", server.instructions)
         self.assertEqual(
             CLIENT_BOOTSTRAP_CHANNELS["generic"],
             "manual_host_instruction_required",
@@ -102,6 +103,108 @@ class ServerStartupTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("SERVICES_IMPORTED=False", result.stdout)
+
+    def test_server_catalog_does_not_import_mcp_sdk_or_pydantic(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            script = (
+                "import asyncio, sys; "
+                "from pathlib import Path; "
+                "from memweave.diagnostics import Diagnostics; "
+                "from memweave.server import create_server; "
+                f"server = create_server(Diagnostics(Path({str(home)!r}))); "
+                "tools = asyncio.run(server.list_tools()); "
+                "assert len(tools) == 17; "
+                "print('MCP=' + str('mcp' in sys.modules) + "
+                "' PYDANTIC=' + str('pydantic' in sys.modules) + "
+                "' SERVICES=' + str('memweave.services' in sys.modules))"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("MCP=False PYDANTIC=False SERVICES=False", result.stdout)
+
+    def test_stdio_server_handles_ping_unknown_tool_and_malformed_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory).resolve() / "home"
+            Diagnostics(home).initialize()
+            process = subprocess.Popen(
+                [sys.executable, "-m", "memweave", "serve", "--home", str(home)],
+                cwd=ROOT,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            self.addCleanup(lambda: process.kill() if process.poll() is None else None)
+
+            def send(message):
+                process.stdin.write((json.dumps(message) + "\n").encode("utf-8"))
+                process.stdin.flush()
+
+            def recv():
+                line = process.stdout.readline()
+                if not line:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait(timeout=5)
+                    stderr = process.stderr.read().decode("utf-8", "replace")
+                    self.fail(f"Server closed stdout unexpectedly. stderr={stderr}")
+                return json.loads(line.decode("utf-8"))
+
+            try:
+                send({
+                    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {},
+                        "clientInfo": {"name": "test", "version": "1"},
+                    },
+                })
+                initialized = recv()
+                self.assertEqual(initialized["result"]["protocolVersion"], "2025-11-25")
+                self.assertEqual(initialized["result"]["serverInfo"]["name"], "MemWeave")
+                self.assertFalse(initialized["result"]["capabilities"]["tools"]["listChanged"])
+
+                send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+                send({"jsonrpc": "2.0", "id": 2, "method": "ping"})
+                self.assertEqual(recv()["result"], {})
+
+                send({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}})
+                listed = recv()
+                self.assertEqual(len(listed["result"]["tools"]), UNIVERSAL_TOOL_COUNT)
+
+                process.stdin.write(b"{not-json\n")
+                process.stdin.flush()
+                parse_error = recv()
+                self.assertEqual(parse_error["error"]["code"], -32700)
+
+                send({"jsonrpc": "2.0", "id": 4, "method": "server/discover", "params": {}})
+                discover_error = recv()
+                self.assertEqual(discover_error["error"]["code"], -32601)
+
+                send({"jsonrpc": "2.0", "id": 5, "method": "unknown/method", "params": {}})
+                unknown_error = recv()
+                self.assertEqual(unknown_error["error"]["code"], -32601)
+
+                send({
+                    "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+                    "params": {"name": "memweave_recover", "arguments": {}},
+                })
+                unknown_tool = recv()
+                self.assertTrue(unknown_tool["result"]["isError"])
+                self.assertIn("Unknown tool", unknown_tool["result"]["content"][0]["text"])
+
+                process.stdin.close()
+                stderr = process.stderr.read().decode("utf-8", "replace")
+                self.assertEqual(process.wait(timeout=10), 0, stderr)
+            finally:
+                if process.poll() is None:
+                    process.kill()
 
 
     def test_service_submodules_import_without_the_service_facade(self):

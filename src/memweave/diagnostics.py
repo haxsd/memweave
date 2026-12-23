@@ -5,7 +5,6 @@ import sys
 import tomllib
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
-from importlib.metadata import version
 from pathlib import Path
 
 from memweave import __version__
@@ -23,6 +22,8 @@ CLIENT_BOOTSTRAP_CHANNELS = {
 # One default agent surface for every host; stays a single source of truth so the
 # adapters, CLI reports and server instructions cannot drift apart.
 UNIVERSAL_TOOL_COUNT = 17
+CONTEXT_BUDGET_DEFAULT = 32000
+CONTEXT_BUDGET_MAX = 64000
 
 
 class DiagnosticError(Exception):
@@ -123,7 +124,15 @@ class Diagnostics:
             self._validate_config()
         return self.status()
 
+    def ensure_initialized(self) -> None:
+        if not (self.config.is_file() and self.database.is_file()):
+            raise DiagnosticError("NOT_INITIALIZED", "Run memweave init before starting the server.")
+        with self._connect():
+            pass
+
     def status(self) -> dict:
+        from importlib.metadata import version
+
         initialized = self.config.is_file() and self.database.is_file()
         probe_count = 0
         receipt_count = 0
