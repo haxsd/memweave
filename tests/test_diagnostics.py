@@ -4,7 +4,9 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
+from unittest.mock import patch
 
 from memweave.diagnostics import Diagnostics, DiagnosticError
 
@@ -105,6 +107,25 @@ class DiagnosticsTests(unittest.TestCase):
             "always_on_agents+lifecycle_hooks_best_effort",
         )
         self.assertEqual(status["clients"]["devin"]["bootstrap_channel"], "always_on_rule")
+        expected_tiers = {
+            "cursor": "tier1_primary",
+            "codex": "tier1_primary",
+            "antigravity": "tier1_primary",
+            "claude-code": "tier2_managed",
+            "devin": "tier2_managed",
+        }
+        for client, tier in expected_tiers.items():
+            self.assertEqual(status["clients"][client]["support_tier"], tier)
+            self.assertEqual(status["clients"][client]["desktop_verification"], "unverified")
+
+    def test_status_survives_missing_mcp_package(self):
+        self.service.initialize()
+        with patch(
+            "importlib.metadata.version",
+            side_effect=PackageNotFoundError("mcp"),
+        ):
+            status = self.service.status()["data"]
+        self.assertEqual(status["mcp_sdk"], "stdlib_only")
 
     def test_empty_optional_hook_identifiers_are_omitted(self):
         self.service.initialize()

@@ -468,7 +468,7 @@ class SearchIndex:
 
     # -- 单文件写入 ---------------------------------------------------------
 
-    def index_markdown_file(self, relative_path: str | Path) -> dict[str, Any]:
+    def index_markdown_file(self, relative_path: str | Path, *, commit: bool = True) -> dict[str, Any]:
         """索引一个已存在的 Markdown 文件；内容未变时只刷新清单签名。"""
         if not self.active:
             raise RuntimeError("MemWeave search index is not running.")
@@ -488,11 +488,13 @@ class SearchIndex:
                 (relative,),
             ).fetchone()
             if existing is not None and existing["checksum"] == checksum:
-                with connection:
-                    connection.execute(
-                        "UPDATE documents SET mtime_ns = ?, size = ? WHERE file_path = ?",
-                        (signature[0], signature[1], relative),
-                    )
+                update_sql = "UPDATE documents SET mtime_ns = ?, size = ? WHERE file_path = ?"
+                params = (signature[0], signature[1], relative)
+                if commit:
+                    with connection:
+                        connection.execute(update_sql, params)
+                else:
+                    connection.execute(update_sql, params)
                 return {
                     "path": relative,
                     "title": existing["title"],
@@ -501,7 +503,7 @@ class SearchIndex:
                     "unchanged": True,
                 }
             parsed = _parse_markdown(relative, raw)
-            self._write_document(connection, parsed, checksum, signature)
+            self._write_document(connection, parsed, checksum, signature, commit=commit)
             return {
                 "path": relative,
                 "title": parsed["title"],
@@ -516,12 +518,15 @@ class SearchIndex:
         parsed: dict[str, Any],
         checksum: str,
         signature: tuple[int, int],
+        *,
+        commit: bool = True,
     ) -> None:
         relative = parsed["file_path"]
         updated_at = parsed["updated_at"] or datetime.fromtimestamp(
             signature[0] / 1_000_000_000, tz=timezone.utc
         ).isoformat()
-        with connection:
+
+        def apply() -> None:
             connection.execute(
                 """
                 INSERT INTO documents (
@@ -567,7 +572,13 @@ class SearchIndex:
                 [(relative, name, kind) for name, kind in parsed["relations"]],
             )
 
-    def remove_markdown_file(self, relative_path: str | Path) -> bool:
+        if commit:
+            with connection:
+                apply()
+        else:
+            apply()
+
+    def remove_markdown_file(self, relative_path: str | Path, *, commit: bool = True) -> bool:
         """删除一个派生索引行，不触碰 Markdown 源文件。"""
         if not self.active:
             raise RuntimeError("MemWeave search index is not running.")
@@ -575,14 +586,20 @@ class SearchIndex:
         with self._lock:
             connection = self._connection
             assert connection is not None
-            with connection:
+
+            def apply() -> bool:
                 cursor = connection.execute(
                     "DELETE FROM documents WHERE file_path = ?", (relative,),
                 )
                 connection.execute("DELETE FROM documents_fts WHERE file_path = ?", (relative,))
                 connection.execute("DELETE FROM observations WHERE file_path = ?", (relative,))
                 connection.execute("DELETE FROM relations WHERE from_path = ?", (relative,))
-            return cursor.rowcount > 0
+                return cursor.rowcount > 0
+
+            if commit:
+                with connection:
+                    return apply()
+            return apply()
 
     # -- 批量同步 -----------------------------------------------------------
 
@@ -620,13 +637,22 @@ class SearchIndex:
             }
             indexed = skipped = 0
             failed: list[dict[str, str]] = []
+            if not connection.in_transaction:
+                connection.execute("BEGIN")
             for relative in current:
                 try:
                     signature = self._signature(self.home / relative)
                     if manifest.get(relative) == signature:
                         skipped += 1
                         continue
-                    result = self.index_markdown_file(relative)
+                    connection.execute("SAVEPOINT mw_sync_item")
+                    try:
+                        result = self.index_markdown_file(relative, commit=False)
+                    except Exception:
+                        connection.execute("ROLLBACK TO SAVEPOINT mw_sync_item")
+                        connection.execute("RELEASE SAVEPOINT mw_sync_item")
+                        raise
+                    connection.execute("RELEASE SAVEPOINT mw_sync_item")
                     if result["unchanged"]:
                         skipped += 1
                     else:
@@ -636,10 +662,20 @@ class SearchIndex:
             removed = 0
             for relative in sorted(set(manifest) - set(current)):
                 try:
-                    if self.remove_markdown_file(relative):
+                    connection.execute("SAVEPOINT mw_sync_item")
+                    try:
+                        removed_item = self.remove_markdown_file(relative, commit=False)
+                    except Exception:
+                        connection.execute("ROLLBACK TO SAVEPOINT mw_sync_item")
+                        connection.execute("RELEASE SAVEPOINT mw_sync_item")
+                        raise
+                    connection.execute("RELEASE SAVEPOINT mw_sync_item")
+                    if removed_item:
                         removed += 1
                 except Exception as error:
                     failed.append({"path": relative, "error": str(error)})
+            if connection.in_transaction:
+                connection.commit()
             self.last_result = {
                 "total": len(current),
                 "indexed": indexed,

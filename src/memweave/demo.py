@@ -2,12 +2,10 @@ import asyncio
 from pathlib import Path
 from uuid import uuid4
 
-from mcp import Client
-from mcp.client.stdio import StdioServerParameters
-
 from memweave.diagnostics import DiagnosticError, result
 from memweave.integrations import server_command
 from memweave.services import Service
+from memweave.stdio_client import StdioMCPClient
 
 
 async def run_demo(home: Path, root: Path) -> dict:
@@ -18,7 +16,7 @@ async def run_demo(home: Path, root: Path) -> dict:
     prefix = "demo-" + uuid4().hex
 
     def client():
-        return Client(StdioServerParameters(**server_command(home)), read_timeout_seconds=15)
+        return StdioMCPClient(server_command(home), read_timeout=15.0)
 
     async def call(connection, action, **parameters):
         response = await connection.call_tool("memweave_" + action, parameters)
@@ -119,7 +117,7 @@ async def run_demo(home: Path, root: Path) -> dict:
             )
             architecture_id = architecture["id"]
     return result({
-        "verification_source": "sdk_stdio", "desktop_verification": "unverified",
+        "verification_source": "stdlib_stdio", "desktop_verification": "unverified",
         "project_id": project_id, "task_id": task_id, "memory_id": memory["id"],
         "work_unit_ids": [item["id"] for item in work_units], "phase_id": phase["phase_id"],
         "architecture_id": architecture_id, "restart_readback": restart_readback,

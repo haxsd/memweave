@@ -19,6 +19,15 @@ CLIENT_BOOTSTRAP_CHANNELS = {
     "generic": "manual_host_instruction_required",
 }
 
+CLIENT_SUPPORT_TIERS = {
+    "antigravity": "tier1_primary",
+    "codex": "tier1_primary",
+    "cursor": "tier1_primary",
+    "claude-code": "tier2_managed",
+    "devin": "tier2_managed",
+    "generic": "tier3_generic",
+}
+
 # One default agent surface for every host; stays a single source of truth so the
 # adapters, CLI reports and server instructions cannot drift apart.
 UNIVERSAL_TOOL_COUNT = 17
@@ -131,7 +140,7 @@ class Diagnostics:
             pass
 
     def status(self) -> dict:
-        from importlib.metadata import version
+        from importlib.metadata import PackageNotFoundError, version
 
         initialized = self.config.is_file() and self.database.is_file()
         probe_count = 0
@@ -142,11 +151,15 @@ class Diagnostics:
                 product_ready = connection.execute("PRAGMA user_version").fetchone()[0] == 2
                 probe_count = connection.execute("SELECT COUNT(*) FROM probes").fetchone()[0]
                 receipt_count = connection.execute("SELECT COUNT(*) FROM hook_receipts").fetchone()[0]
+        try:
+            mcp_sdk = version("mcp")
+        except PackageNotFoundError:
+            mcp_sdk = "stdlib_only"
         return result({
             "product": "memweave",
             "version": __version__,
             "python": sys.version.split()[0],
-            "mcp_sdk": version("mcp"),
+            "mcp_sdk": mcp_sdk,
             "home": str(self.home),
             "initialized": initialized,
             "phase": "local_mvp" if product_ready else "compatibility_foundation",
@@ -155,22 +168,27 @@ class Diagnostics:
             "clients": {
                 "cursor": {
                     "bootstrap_channel": CLIENT_BOOTSTRAP_CHANNELS["cursor"],
+                    "support_tier": CLIENT_SUPPORT_TIERS["cursor"],
                     "desktop_verification": "unverified",
                 },
                 "codex": {
                     "bootstrap_channel": CLIENT_BOOTSTRAP_CHANNELS["codex"],
+                    "support_tier": CLIENT_SUPPORT_TIERS["codex"],
                     "desktop_verification": "unverified",
                 },
                 "devin": {
                     "bootstrap_channel": CLIENT_BOOTSTRAP_CHANNELS["devin"],
+                    "support_tier": CLIENT_SUPPORT_TIERS["devin"],
                     "desktop_verification": "unverified",
                 },
                 "claude-code": {
                     "bootstrap_channel": CLIENT_BOOTSTRAP_CHANNELS["claude-code"],
+                    "support_tier": CLIENT_SUPPORT_TIERS["claude-code"],
                     "desktop_verification": "unverified",
                 },
                 "antigravity": {
                     "bootstrap_channel": CLIENT_BOOTSTRAP_CHANNELS["antigravity"],
+                    "support_tier": CLIENT_SUPPORT_TIERS["antigravity"],
                     "desktop_verification": "unverified",
                 },
             },

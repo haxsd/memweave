@@ -960,7 +960,7 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         evidence = json.loads(completed.stdout)["data"]
-        self.assertEqual(evidence["verification_source"], "sdk_stdio")
+        self.assertEqual(evidence["verification_source"], "stdlib_stdio")
         self.assertTrue(evidence["restart_readback"])
         self.assertEqual(evidence["desktop_verification"], "unverified")
         self.assertTrue(evidence["protocol_version"])

@@ -2,11 +2,9 @@ import asyncio
 from pathlib import Path
 from uuid import uuid4
 
-from mcp import Client
-from mcp.client.stdio import StdioServerParameters
-
 from memweave.diagnostics import Diagnostics, DiagnosticError, result
 from memweave.integrations import server_command
+from memweave.stdio_client import StdioMCPClient
 
 
 def probe_data(response) -> dict:
@@ -18,12 +16,11 @@ def probe_data(response) -> dict:
 async def run_probe(home: Path) -> dict:
     if not Diagnostics(home).status()["data"]["initialized"]:
         raise DiagnosticError("NOT_INITIALIZED", "Run memweave init before the probe.")
-    parameters = StdioServerParameters(**server_command(home, diagnostic=True))
     operation_id = "stdio-" + uuid4().hex
     marker = "MemWeave · 织忆 · restart readback"
     try:
         async with asyncio.timeout(30):
-            async with Client(parameters, read_timeout_seconds=10) as client:
+            async with StdioMCPClient(server_command(home, diagnostic=True), read_timeout=10.0) as client:
                 tools = await client.list_tools()
                 names = sorted(tool.name for tool in tools.tools)
                 expected = {"memweave_system_status", "memweave_probe_write", "memweave_probe_read"}
@@ -36,7 +33,7 @@ async def run_probe(home: Path) -> dict:
                 ))
                 if written["marker"] != marker:
                     raise DiagnosticError("PROBE_FAILED", "Written marker did not round-trip.")
-            async with Client(parameters, read_timeout_seconds=10) as client:
+            async with StdioMCPClient(server_command(home, diagnostic=True), read_timeout=10.0) as client:
                 restored = probe_data(await client.call_tool(
                     "memweave_probe_read", {"operation_id": operation_id}
                 ))
@@ -51,7 +48,7 @@ async def run_probe(home: Path) -> dict:
             "PROBE_FAILED", "Stdio negotiation or tool call failed; inspect server stderr."
         ) from error
     return result({
-        "verification_source": "sdk_stdio",
+        "verification_source": "stdlib_stdio",
         "protocol_version": protocol_version,
         "tools": names,
         "operation_id": operation_id,
