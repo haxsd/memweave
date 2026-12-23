@@ -34,6 +34,7 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 ## 1. 选择安装路径
 
 - **优先使用已有客户端受管安装**：Codex、Cursor、Devin、Claude Code、Antigravity 支持 `setup --client ...`（通过从 GitHub Release Wheel 或源码安装的 `memweave` 命令，或克隆仓库里的 `scripts/bootstrap.py`）。
+- **客户端支持分级**：Tier 1 主力维护（Antigravity / Codex / Cursor，定期真机 L4 走查）、Tier 2 受管适配（Claude Code / Devin）、Tier 3 通用接入（generic，任意 stdio MCP 客户端）。
 - **默认项目级隔离**：默认按项目安装（`--mcp-scope project`，Devin 默认 `local`），只对已安装的项目生效，避免影响未启用项目；不要默认写入全局 MCP 或全局插件。跨项目共享记忆库只需传同一个 `--home`。**严禁**将 `<!-- memweave:begin --> ... <!-- memweave:end -->` 受管块写入 `~/.codex/AGENTS.md` 等全局规则文件（会在所有未启用项目强制触发首轮调用）。
 - **其他 stdio MCP 客户端**：使用 `config --client generic`，由用户或 Agent 手动合并配置，并安装 Skill 和 always-on Rule/首轮指令。
 - **同一个文件夹跨客户端共享**：显式传入同一个绝对 `--home`；不要为每个客户端建独立记忆库。
@@ -101,7 +102,7 @@ MemWeave 是一个本地 stdio MCP。所有客户端应指向同一个记忆库 
 & '<MemWeave 克隆>\.venv\Scripts\python.exe' -m memweave clients doctor --home '<共享记忆库绝对路径>'
 ```
 
-`check --probe` 验证配置、SDK stdio、工具面和重启读取，不证明桌面客户端已经加载。`clients doctor` 默认只读，按“已发现项目根 × 选定客户端”报告完整覆盖；确认项目级缺口后才加 `--fix`，它会保留备份，且不会静默覆盖全局配置或人工修改的受管资源。
+`check --probe` 验证配置、标准库 stdio（`stdlib_stdio`）、工具面和重启读取，不证明桌面客户端已经加载。`clients doctor` 默认只读，按“已发现项目根 × 选定客户端”报告完整覆盖；确认项目级缺口后才加 `--fix`，它会保留备份，且不会静默覆盖全局配置或人工修改的受管资源。
 
 安装完成后：
 
@@ -131,6 +132,12 @@ ZIP 不包含派生索引、锁、日志或备份目录；默认拒绝覆盖，�
 ```
 
 先跑 `--dry-run` 看计划（不会创建记忆库、不取锁、不写文件）。同路径已有不同内容时默认 `--strategy fail` 整体失败、一条不写；可用 `skip` 保留本地记录或 `overwrite` 用备份替换。重复导入相同内容计为 `unchanged`，导入后自动重建搜索索引（`--no-rebuild` 可跳过）。被遗忘（墓碑）的记录也会在重新导入后恢复。
+
+### 归档、刷新来源与卸载
+
+- **知识来源刷新与待审收口**：`memweave memory refresh-sources --home <dir> --dry-run` 先预览，`--apply` 原地刷新文件哈希（不换 `memory_id`）；`memweave review pending --home <dir>` 列出待审任务/阶段，`memweave review close-empty --home <dir> --task <id>` 在人工确认无需新知识时完成空复核。
+- **旧记录预览归档**：`memweave archive --home <dir> --older-than 30 --dry-run` 只预览；确认后加 `--apply --output <绝对路径>.zip`，工具会先导出并校验 ZIP，再在写锁内删除超期已归档任务及关联检查点/阶段/工作单元（不碰活跃任务与知识）；需要时可再用 `memweave import` 完整恢复。
+- **安全卸载客户端**：`memweave uninstall --client <client> --root <项目目录> --dry-run` 预览，确认后去掉 `--dry-run`。默认拒绝删除被手工改过的受管资源（报 `SETUP_CONFLICT`），只会移除 `memweave` 条目并保留用户自定义 MCP/正文；**永不删除 `~/.memweave` 记忆库数据**。
 
 ## 7. 更新
 

@@ -8,10 +8,10 @@
 
 MemWeave 是已有编程 Agent 的本地连续工作层。它把任务目标、约束、失败尝试、验证结果和下一步从聊天上下文中独立出来，并把真正可复用的经验沉淀为有范围、有来源的长期知识。
 
-- **受管客户端**：Codex / Cursor / Devin / Claude Code / Antigravity，以及任意支持 stdio MCP 的客户端通用接入。
+- **受管客户端**：Tier 1 主力维护 Antigravity / Codex / Cursor，Tier 2 受管适配 Claude Code / Devin，以及任意支持 stdio MCP 的客户端通过 generic 通用接入。
 - **核心接口**：17 个跨客户端统一的 MCP 工具，由自动化 Token 预算门禁守护。
 - **存储与索引**：本机 Markdown 为权威存储，Python 标准库 `sqlite3` 的 WAL + FTS5 做派生索引，读路径免锁。
-- **体量与许可**：仅 5 个运行依赖，无需模型 API Key，**MIT** 开源。
+- **体量与许可**：纯标准库 stdio MCP 服务与自检客户端，仅 3 个运行依赖（`filelock` / `pathspec` / `tomlkit`），无需模型 API Key，**MIT** 开源。
 
 它不替代任何宿主 Agent，也不启动自己的模型。宿主负责理解、判断和写代码；MemWeave 通过一个常驻 MCP 提供可恢复的工作记忆。客户端只是适配层。
 
@@ -103,6 +103,13 @@ ZIP 只包含规范 Markdown 与 `manifest.json`（记录路径、ID、类型、
 
 `--strategy` 决定同路径已有不同内容时的行为：`fail`（默认，一条都不写）、`skip`（保留本地记录）或 `overwrite`（用备份替换）。内容完全相同的记录计为 `unchanged`，重复导入是幂等的；导入成功后自动重建派生搜索索引，`--no-rebuild` 可跳过。
 
+## 生命周期与运维
+
+- **知识闭环维护**：`memweave memory refresh-sources --home <dir> [--project <root>] [--dry-run | --apply]` 原地刷新 `source_hash_changed` 的文件来源哈希（保留原 `memory_id`）；`memweave review pending` 列出待审任务/阶段，`memweave review close-empty --task <task_id>` 在人工确认无需沉淀新知识时完成空复核。
+- **历史归档**：`memweave archive --home <dir> --older-than <days> [--output <zip>] [--dry-run | --apply]` 默认只预览；`--apply` 强制先写出并校验带 SHA256 清单的 ZIP，再在写锁下删除超期的已归档任务及关联检查点/阶段/工作单元，绝不触碰活跃任务或知识；需要时可直接用 `memweave import` 恢复。
+- **安全卸载**：`memweave uninstall --client <client> --root <project> [--dry-run] [--force]` 移除 5 家受管客户端的配置与受管资源，保留自定义 MCP 与用户正文，先备份再修改，且**永不删除 `~/.memweave` 记忆库数据**。
+- **客户端分级**：Tier 1 主力维护（Antigravity / Codex / Cursor）、Tier 2 受管适配（Claude Code / Devin）、Tier 3 通用接入（generic）；未实测桌面端始终报告 `desktop_verification = unverified`。
+
 ## 它如何工作
 
 MemWeave 只有两层产品语义：任务工作记忆（目标、验收、检查点、失败、验证、下一步和并行 WorkUnit），以及长期知识（按项目或用户明确偏好划分范围，带来源、状态和修订历史）。默认上下文中会注入 active 项目经验、用户偏好和有界知识索引；候选与退役知识不进入默认召回。数据以本机 Markdown 为权威记录，默认保存在 `~/.memweave`（Windows 为 `%USERPROFILE%\.memweave`），不需要额外的模型 API Key。只连接 MCP 不等于完整可用。
@@ -118,6 +125,8 @@ MemWeave 只有两层产品语义：任务工作记忆（目标、验收、检�
 - 默认 MCP 工具面精简至 17 个，并新增 Token 预算回归门禁。
 - 新增 Claude Code 受管接入与 `memweave export/import` 规范备份恢复闭环。
 - CI 在每次 push 和 pull request 上运行 Linux 与 Windows 双平台 ruff 静态检查及完整 unittest。
+
+当前开发分支进一步收口：`memweave serve` 与 `probe`/`demo` 切换为纯标准库实现，运行时依赖缩减至 3 个（官方 MCP SDK 保留在 `[dev]` 作为互操作测试裁判），并新增知识闭环 `blocking/advisory` 分层与 `memory refresh-sources`/`review`、`uninstall`/`archive` 生命周期命令及 Tier 1/2/3 客户端分级。
 
 ## 文档
 

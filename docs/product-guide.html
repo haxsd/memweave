@@ -459,6 +459,10 @@
       </div>
     </div>
 
+    <p class="lead" style="margin-top:14px">
+      受管客户端覆盖 Antigravity / Codex / Cursor（Tier 1 主力维护）、Claude Code / Devin（Tier 2 受管适配），并支持任意 stdio MCP 客户端通过 generic 接入；未注册项目首次 prepare 时静默跳过，服务端为纯标准库实现，仅 3 个运行依赖。
+    </p>
+
     <p class="takeaway">
       <strong>一句话：</strong>MemWeave 不替你写代码。它把任务的目标、失败和下一步记在本机，让 AI 在长任务压缩后、换会话或换客户端时仍然能接着做；任务结束后，还能把项目经验沉淀下来。
     </p>
@@ -805,11 +809,11 @@
       <div class="grid cols-2">
         <div class="card">
           <p class="kicker">项目经验 · 同项目复用</p>
-          <p>任务里的目标、失败、验证和检查点是原材料。任务结束后，审查出值得复用的结论，写成项目知识；不确定的内容先写候选，随审查完成一起激活，后续同类任务即可召回。</p>
+          <p>任务里的目标、失败、验证和检查点是原材料。知识写入默认是候选（candidate），不进入召回；任务结束后，审查出值得跨任务复用的结论，通过审查或明确启用后成为 active 并进入后续召回。</p>
           <div class="flow">
             <span class="tag">任务证据</span><span class="arr">→</span>
-            <span class="tag">审查</span><span class="arr">→</span>
-            <span class="tag">知识（默认 active）</span><span class="arr">→</span>
+            <span class="tag">写入 candidate</span><span class="arr">→</span>
+            <span class="tag">审查 / 启用后 active</span><span class="arr">→</span>
             <span class="tag">默认召回</span>
           </div>
           <p class="muted" style="margin-top:10px">项目经验默认只在同一项目内复用，不自动进入其他项目。</p>
@@ -969,9 +973,9 @@
       </div>
       <div class="grid cols-2">
         <div class="card">
-          <p class="kicker">会被暴露的债务</p>
-          <p>待审任务/阶段龄期、孤立 candidate、迁移激活但未核验的记录、缺失来源、无证据和单来源风险。没有注入追踪时，不回退成“零召回”结论，而是明确标记为未观测。</p>
-          <p class="muted" style="margin-top:10px"><code>workspace_prepare</code> 记录本次真正进入 <code>included_sources</code> 的知识，并给出「已注入，采用未观察」的说明；导航索引里只出现标题不算召回证据。</p>
+          <p class="kicker">阻塞债务与低噪提示分层</p>
+          <p><strong>阻塞债务</strong>（待审任务/阶段、孤立 candidate、缺失来源、无证据或迁移未核验）会将 <code>knowledge_loop.state</code> 标为 <code>debt</code>；<strong>低噪提示</strong>（<code>source_hash_changed</code>、<code>single_source</code>、<code>zero_recall</code>）进入 <code>advisory</code>，不再把正常源码改动误报为阻塞债务，并显式给出 <code>source_risk_scanned/total/truncated</code>。</p>
+          <p class="muted" style="margin-top:10px">可用 <code>memweave memory refresh-sources</code>（默认预览，<code>--apply</code> 原地刷新来源哈希且不更换 <code>memory_id</code>）与 <code>memweave review pending / close-empty</code> 辅助人工收口；<code>workspace_prepare</code> 记录进入 <code>included_sources</code> 的知识，并标注「已注入，采用未观察」。</p>
         </div>
         <div class="card">
           <p class="kicker">会被验证的行为</p>
@@ -1124,6 +1128,27 @@
 
     <div class="frame">
       <div class="frame-head">
+        <h3>受管客户端与支持分级</h3>
+        <p>5 家受管客户端适配器共用同一个纯标准库 MCP 核心；未注册项目在首次 prepare 收到 registration_required 后静默跳过。</p>
+      </div>
+      <div class="grid cols-3">
+        <div class="card">
+          <p class="kicker">Tier 1 · 主力维护</p>
+          <p>Antigravity、Codex、Cursor<br>定期真机 L4 冒烟走查；Antigravity 使用原生插件目录与 SessionStart Hook。</p>
+        </div>
+        <div class="card">
+          <p class="kicker">Tier 2 · 受管适配</p>
+          <p>Claude Code、Devin<br>提供受管安装、配置/规则/Skill 与自动化协议回归。</p>
+        </div>
+        <div class="card">
+          <p class="kicker">Tier 3 · 通用接入</p>
+          <p>generic<br>任意支持 stdio MCP 的客户端，按通用配置手动接入并补齐启动通道。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="frame">
+      <div class="frame-head">
         <h3>用一个真实任务走一遍</h3>
         <p>项目 C:\code\A · 当前任务「登录失败时没有提示」· 下一步「补令牌过期分支」</p>
       </div>
@@ -1227,6 +1252,28 @@
     <p class="lead" style="margin-top:12px">
       所以 Hook 不是存储，也不是每轮都跑；它只在起点和压缩边界负责把 Agent 叫醒。行为契约负责规定什么时候准备、什么时候写检查点、什么时候收尾；MCP 核心负责真正读写任务、检查点和知识。Codex 的首轮启动由受管 AGENTS.md 保证，Cursor/Devin 由 always-on Rule 或手动首轮指令完成；Hook 只作为边界增强，不能单独证明模型已收到启动上下文。
     </p>
+
+    <div class="frame">
+      <div class="frame-head">
+        <h3>生命周期与运维命令一览</h3>
+        <p>所有写入或删除操作均默认预览或先备份；卸载客户端永不删除记忆库数据。</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>命令</th><th>作用</th><th>安全边界</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>setup / check</code></td><td>受管接入与检查，<code>--probe</code> 用纯标准库 stdio 自检</td><td>默认项目级隔离；手改受管资源报冲突</td></tr>
+            <tr><td><code>clients doctor</code></td><td>只读巡检多项目 / 多客户端覆盖</td><td>仅显式 <code>--fix</code> 时写项目级配置</td></tr>
+            <tr><td><code>export / import</code></td><td>规范 Markdown + SHA256 清单 ZIP 备份与恢复</td><td>先校验再写盘；导入恢复清除对应墓碑</td></tr>
+            <tr><td><code>archive</code></td><td>按天数预览并归档已关闭任务及检查点 / 阶段 / 工作单元</td><td>默认预览；<code>--apply</code> 先写校验 ZIP 再删，不碰活跃任务与知识</td></tr>
+            <tr><td><code>uninstall</code></td><td>移除 5 家受管客户端接入配置与受管资源</td><td>支持 <code>--dry-run</code> 预览与备份；不删除 <code>~/.memweave</code> 数据</td></tr>
+            <tr><td><code>memory refresh-sources</code> / <code>review</code></td><td>原地刷新文件来源哈希；列出待审并支持人工空复核</td><td>默认预览；<code>--apply</code> 保留原 <code>memory_id</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
 
     <p class="takeaway">
       <strong>一句话：</strong>启动通道只在起点和压缩边界叫醒；行为契约规定工作循环；MCP 核心负责真正读写。一次会话就是这三层在同一条时间线上的配合。
