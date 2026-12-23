@@ -129,6 +129,21 @@ class ServerStartupTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("MCP=False PYDANTIC=False SERVICES=False", result.stdout)
 
+    def test_stdlib_client_cleans_up_when_handshake_fails(self):
+        from memweave.stdio_client import StdioMCPClient
+
+        async def run():
+            client = StdioMCPClient({
+                "command": sys.executable,
+                "args": ["-c", "import sys; sys.exit(2)"],
+            }, read_timeout=5.0)
+            with self.assertRaises(RuntimeError):
+                async with client:
+                    pass
+            self.assertIsNone(client._process)
+
+        asyncio.run(run())
+
     def test_stdio_server_handles_ping_unknown_tool_and_malformed_json(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory).resolve() / "home"
