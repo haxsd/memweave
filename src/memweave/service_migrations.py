@@ -19,13 +19,29 @@ class MigrationMixin:
 
     def _migrate_task_model(self):
         """Convert legacy active tasks to one current task and an ordered queue per project."""
-        projects = self.vault.list_records("project")
-        project_ids = {project["id"] for project in projects}
-        project_ids.update(task["project_id"] for task in self.vault.list_records("task"))
-        for project_id in sorted(project_ids):
-            initial = self.vault.list_records("task", project_id=project_id)
-            if not any(task["status"] in ("active", "current", "queued") for task in initial):
+        tasks_by_project: dict[str, list[dict]] = {}
+        for task in self.vault.list_record_metadata("task"):
+            tasks_by_project.setdefault(task["project_id"], []).append(task)
+        for project_id in sorted(tasks_by_project):
+            opened_meta = [
+                task for task in tasks_by_project[project_id]
+                if task["status"] in ("active", "current", "queued")
+            ]
+            if not opened_meta:
                 continue
+            current_meta = [task for task in opened_meta if task["status"] == "current"]
+            needs_migration = (
+                len(current_meta) != 1
+                or any(task["status"] == "active" for task in opened_meta)
+                or any(
+                    type(task.get("queue_position")) is not int
+                    or task["queue_position"] < 0
+                    for task in opened_meta
+                )
+            )
+            if not needs_migration:
+                continue
+            initial = self.vault.list_records("task", project_id=project_id)
 
             def plan(current_tasks=None):
                 tasks = self.vault.list_records("task", project_id=project_id)

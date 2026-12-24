@@ -159,6 +159,10 @@ class CursorHooks:
                 return prepared, task
         if prepared["state"] not in ("no_active_task", "ready"):
             return prepared, None
+        if prepared["state"] == "no_active_task" and prepared.get("context"):
+            state.pop("task_id", None)
+            state.pop("revision", None)
+            return {**prepared, "state": "ready", "tasks": []}, None
         background = self.service.workspace_prepare(
             root, intent="new", query=query, budget=budget
         )

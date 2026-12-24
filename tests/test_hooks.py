@@ -5,7 +5,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from memweave.hooks import CursorHooks
 from memweave.services import Service
 
 
@@ -111,6 +113,48 @@ class HookWorkflowTests(unittest.TestCase):
         diagnostics = self.service.vault.diagnostics
         self.assertEqual(diagnostics.hook_state("conversation-1"), {})
         self.assertEqual(diagnostics.hook_state("second")["task_id"], first["id"])
+
+    def test_resume_candidate_without_active_task_calls_workspace_prepare_once(self):
+        hooks = CursorHooks(self.service.vault.diagnostics, service=self.service)
+        state = {}
+        try:
+            with patch.object(
+                self.service, "workspace_prepare", wraps=self.service.workspace_prepare
+            ) as prepare_spy:
+                prepared, task = hooks.resume_candidate(
+                    str(self.root), state, query="hello", budget=3300
+                )
+        finally:
+            hooks.close()
+        self.assertEqual(prepare_spy.call_count, 1)
+        self.assertEqual(prepared["state"], "ready")
+        self.assertEqual(prepared["tasks"], [])
+        self.assertIsNone(task)
+        self.assertIn("MEMWEAVE CONTEXT", prepared["context"]["text"])
+
+    def test_migrate_task_model_skips_full_record_reads_when_already_v2(self):
+        first = self.task(operation_id="v2-first")
+        second = self.task(operation_id="v2-second")
+        self.assertEqual(first["status"], "current")
+        self.assertEqual(second["status"], "queued")
+        with patch.object(
+            self.service.vault, "list_records", wraps=self.service.vault.list_records
+        ) as list_spy:
+            self.service._migrate_task_model()
+        self.assertEqual(list_spy.call_count, 0)
+
+        task_path = self.home / "tasks" / f"{first['id']}.md"
+        original = task_path.read_text(encoding="utf-8")
+        self.assertIn('"status": "current"', original)
+        task_path.write_text(
+            original.replace('"status": "current"', '"status": "active"', 1),
+            encoding="utf-8",
+        )
+        self.service._migrate_task_model()
+        refreshed = self.call("task_read", task_id=first["id"])
+        self.assertEqual(refreshed["status"], "current")
+        self.assertIsInstance(refreshed.get("queue_position"), int)
+        self.assertGreaterEqual(refreshed["queue_position"], 0)
 
 
 if __name__ == "__main__":

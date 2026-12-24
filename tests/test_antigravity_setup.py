@@ -320,7 +320,7 @@ class AntigravityHookTests(unittest.TestCase):
         configuration = antigravity_hooks_config(self.home)
         entry = configuration["memweave-continuity"]["SessionStart"][0]
         self.assertEqual(entry["type"], "command")
-        self.assertEqual(entry["timeout"], 10)
+        self.assertEqual(entry["timeout"], 20)
         self.assertIn(str(self.home), entry["command"])
         self.assertIn("--client antigravity", entry["command"])
         self.assertIn("--event SessionStart", entry["command"])

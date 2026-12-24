@@ -87,7 +87,7 @@ def antigravity_hooks_config(home: Path) -> dict:
     return {
         "memweave-continuity": {
             "SessionStart": [
-                {"type": "command", "command": command, "timeout": 10},
+                {"type": "command", "command": command, "timeout": 20},
             ],
         },
     }
